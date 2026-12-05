@@ -3,6 +3,29 @@
 All notable changes to World Radio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.0.0] - 2026-12-05
+
+### Added
+- Redesigned popup with a full-height 3D globe, 4-tab rail (Stations, Countries, Favorites, Recent), and an 88 px player footer.
+- Directory search across station name, tag, country, and state.
+- Persistent Favorites (up to 200), Recent history (up to 30), and one-click/right-click resume of your last station.
+- Surf mode: hover-to-tune armed by deliberate playback while the popup is open, 450 ms dwell, volume fades, and optional tuning dial sound (`surfSound`).
+- Live ICY now-playing track titles and station favicons with monogram fallbacks.
+- Media keys and `omarchy.media` integration via a built-in MPRIS bridge that runs only while playing or paused.
+- Bar glyph states (idle, buffering pulse, playing/error dot), scroll-wheel volume control, and middle-click random station.
+- Keyboard navigation across the rail, volume, tabs, and smooth `Shift+Arrows` globe rotation, plus an in-panel `?` shortcut overlay.
+- Additional IPC commands: `play`, `playPause`, `next`, `previous`, `random`, and `surf`.
+- Optional idle globe rotation (`autoSpin`) and day/night shading (`showTerminator`).
+- Vertical bar geometry support and explicit `centerEnd` default bar placement.
+
+### Changed
+- Replaced `hoverPlay` setting and "Hover tune" toggle with `surfEnabled` and the Surf pill (`off` / `ready` / `live`); falls back to the legacy `hoverPlay` value.
+- Middle-click on the bar icon now plays a random station instead of opening radio.garden.
+- Bar tooltip now displays current station, track title, volume, or retry hint.
+
+### Fixed
+- Eliminated globe ocean dropouts during rotation and improved smooth keyboard rotation responsiveness.
+
 ## [1.1.0] - 2026-12-05
 
 ### Fixed
