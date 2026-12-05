@@ -101,14 +101,14 @@ Item {
     Text {
       textFormat: Text.PlainText
       text: root.subtitle
-      color: Util.alpha(root.fg, 0.62)
+      color: Util.alpha(root.fg, 0.72)
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
     }
     Text {
       textFormat: Text.PlainText
       text: root.formatCoordinates(globe.centerLat, globe.centerLon)
-      color: Util.alpha(root.fg, 0.4)
+      color: Util.alpha(root.fg, 0.55)
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
     }
@@ -122,7 +122,7 @@ Item {
     anchors.bottomMargin: Style.space(10)
     textFormat: Text.PlainText
     text: root.hint
-    color: Util.alpha(root.fg, 0.45)
+    color: Util.alpha(root.fg, 0.60)
     font.family: Style.font.family
     font.pixelSize: Style.font.caption
   }
@@ -138,7 +138,7 @@ Item {
     Button {
       iconText: Glyph.plus
       tooltipText: root.tips.zoomIn || ""
-      background: Util.alpha(root.bg, 0.7)
+      background: Util.alpha(root.bg, 0.90)
       bordered: true
       enabled: globe.zoom < 7.99
       opacity: enabled ? 1 : 0.45
@@ -147,7 +147,7 @@ Item {
     Button {
       iconText: Glyph.minus
       tooltipText: root.tips.zoomOut || ""
-      background: Util.alpha(root.bg, 0.7)
+      background: Util.alpha(root.bg, 0.90)
       bordered: true
       enabled: globe.zoom > 0.86
       opacity: enabled ? 1 : 0.45
@@ -156,7 +156,7 @@ Item {
     Button {
       iconText: Glyph.locate
       tooltipText: root.tips.recenter || ""
-      background: Util.alpha(root.bg, 0.7)
+      background: Util.alpha(root.bg, 0.90)
       bordered: true
       onClicked: { root.interacted(); root.recenterRequested(); }
     }
