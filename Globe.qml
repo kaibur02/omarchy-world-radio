@@ -96,8 +96,8 @@ Item {
           || Math.abs(projected.y) > halfHeight + margin) continue;
       projected.point = point;
       const count = Number(point.count);
-      projected.radius = isStation ? 2.6 + 1.1 * projected.z
-        : Math.min(5.8, 2.2 + Math.log10(1 + (Number.isFinite(count) ? Math.max(0, count) : 0)) * 1.35);
+      projected.radius = isStation ? 1.8 + 0.9 * projected.z
+        : Math.min(4.0, 1.8 + Math.log10(1 + (Number.isFinite(count) ? Math.max(0, count) : 0)) * 0.85);
       markers.push(projected);
       if (markers.length === limit) break;
     }
@@ -206,14 +206,18 @@ Item {
   Component.onCompleted: if (active) noteInteraction()
 
   GlobeMap {
+    id: map
+
     anchors.fill: parent
     view: root.view
     countries: root.countries
     zoom: root.zoom
     sun: root.sun
+    inMotion: pointer.dragging || zoomAnimation.running || flightAnimation.running || cameraFrames.running
   }
 
   GlobeOverlay {
+    light: map.light
     anchors.fill: parent
     radius: root.view.radius
     zoom: root.zoom

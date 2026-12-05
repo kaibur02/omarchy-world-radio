@@ -4,6 +4,7 @@ import qs.Commons as Commons
 Canvas {
   id: overlay
 
+  required property bool light
   required property real radius
   required property real zoom
   required property var countryMarkers
@@ -21,6 +22,7 @@ Canvas {
   readonly property color hoverFill: Commons.Util.mix(accent, foreground, 0.20)
 
   antialiasing: true
+  onLightChanged: requestPaint()
   onRadiusChanged: requestPaint()
   onZoomChanged: requestPaint()
   onCountryMarkersChanged: requestPaint()
@@ -47,7 +49,9 @@ Canvas {
     const selected = selectedIso !== "" && marker.point.iso === selectedIso;
     const playing = playingIso !== "" && marker.point.iso === playingIso;
     let size = base;
-    let fill = Commons.Util.alpha(foreground, zoom >= 1.8 ? 0.45 : 0.35 + 0.50 * marker.z);
+    const opacity = light ? (zoom >= 1.8 ? 0.30 : 0.22 + 0.36 * marker.z)
+      : (zoom >= 1.8 ? 0.38 : 0.32 + 0.48 * marker.z);
+    let fill = Commons.Util.alpha(foreground, opacity);
 
     if (selected) {
       size = base + 1.5;
@@ -68,7 +72,7 @@ Canvas {
         for (let i = 0; i < 2; ++i) {
           const age = (phase + i * 0.5) % 1;
           circle(ctx, marker, size + 2 + 14 * age);
-          ctx.strokeStyle = Commons.Util.alpha(accent, (1 - age) * 0.55);
+          ctx.strokeStyle = Commons.Util.alpha(accent, (1 - age) * 0.70);
           ctx.stroke();
         }
       } else {
@@ -77,9 +81,9 @@ Canvas {
         ctx.stroke();
       }
     }
-    if (selected || hovered) {
-      circle(ctx, marker, base + (hovered ? 5 : 4.5));
-      ctx.strokeStyle = Commons.Util.alpha(hovered ? accent : foreground, 0.85);
+    if (selected && !playing && !hovered) {
+      circle(ctx, marker, base + 4.5);
+      ctx.strokeStyle = Commons.Util.alpha(foreground, 0.85);
       ctx.stroke();
     }
     circle(ctx, marker, size);
@@ -95,7 +99,7 @@ Canvas {
     ctx.save();
     ctx.translate(width / 2, height / 2);
     ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, 2 * Math.PI);
+    ctx.arc(0, 0, Math.max(0, radius - 1), 0, 2 * Math.PI);
     ctx.clip();
 
     ctx.fillStyle = Commons.Util.alpha(foreground, 0.40);
@@ -107,23 +111,25 @@ Canvas {
     ctx.fill();
 
     const active = [];
-    let reticle = hoverPosition;
+    let hoveredMarker = null;
     for (const marker of countryMarkers) {
       const iso = marker.point.iso;
       if (iso === hoveredIso || iso === selectedIso || iso === playingIso) active.push(marker);
       else drawCountry(ctx, marker);
-      if (!reticle && hoveredIso !== "" && iso === hoveredIso) reticle = marker;
+      if (hoveredIso !== "" && iso === hoveredIso) hoveredMarker = marker;
     }
     for (const marker of active) drawCountry(ctx, marker);
 
+    const reticle = hoverPosition || hoveredMarker;
     if (hoveredIso !== "" && reticle) {
-      circle(ctx, reticle, 12);
-      ctx.strokeStyle = Commons.Util.alpha(accent, 0.42);
-      ctx.lineWidth = 1;
+      const size = hoveredMarker ? Math.max(10, hoveredMarker.radius + 4.5) : 10;
+      circle(ctx, reticle, size);
+      ctx.strokeStyle = Commons.Util.alpha(accent, 0.55);
+      ctx.lineWidth = 1.2;
       ctx.stroke();
       if (dwellProgress > 0) {
         ctx.beginPath();
-        ctx.arc(reticle.x, reticle.y, 12, -Math.PI / 2, -Math.PI / 2 + dwellProgress * 2 * Math.PI);
+        ctx.arc(reticle.x, reticle.y, size, -Math.PI / 2, -Math.PI / 2 + dwellProgress * 2 * Math.PI);
         ctx.strokeStyle = accent;
         ctx.lineWidth = 1.5;
         ctx.stroke();

@@ -9,6 +9,7 @@ Canvas {
   required property var countries
   required property real zoom
   property var sun: null
+  property bool inMotion: false
 
   readonly property color background: Commons.Color.popups.background
   readonly property color foreground: Commons.Color.popups.text
@@ -19,12 +20,15 @@ Canvas {
   readonly property bool light: Commons.Util.luminance(background) > 0.5
 
   property var oceanGradient: null
-  property real oceanRadius: 0
 
   readonly property var graticule: makeGraticule()
+  readonly property var land: countries.map(country => country.rings.map(boundRing))
 
+  renderTarget: Canvas.Image
+  renderStrategy: Canvas.Immediate
   antialiasing: true
   onViewChanged: requestPaint()
+  onInMotionChanged: requestPaint()
   onSunChanged: requestPaint()
   onBackgroundChanged: {
     oceanGradient = null;
@@ -76,23 +80,50 @@ Canvas {
         }
         previous = point;
       }
-      ctx.strokeStyle = Commons.Util.alpha(foreground, (line.primary ? 0.15 : 0.08) * fade);
+      const opacity = light ? (line.primary ? 0.14 : 0.07) : (line.primary ? 0.16 : 0.09);
+      ctx.strokeStyle = Commons.Util.alpha(foreground, opacity * fade);
       ctx.stroke();
     }
   }
 
+  function boundRing(ring) {
+    const max = [-1, -1, -1];
+    const min = [1, 1, 1];
+    const world = ring.world;
+    for (let i = 0; i < world.length; i += 3) {
+      for (let axis = 0; axis < 3; ++axis) {
+        max[axis] = Math.max(max[axis], world[i + axis]);
+        min[axis] = Math.min(min[axis], world[i + axis]);
+      }
+    }
+    return { ring: ring, min: min, max: max };
+  }
+
   function drawLand(ctx) {
+    const projection = view;
+    const radius = projection.radius;
+    const detailed = !inMotion;
+    const frontX = projection.frontX;
+    const frontY = projection.frontY;
+    const frontZ = projection.frontZ;
     const visibleRings = [];
-    ctx.fillStyle = Commons.Util.mix(background, foreground, light ? 0.14 : 0.11);
+    ctx.fillStyle = Commons.Util.mix(background, foreground, light ? 0.13 : 0.15);
     ctx.fillRule = Qt.OddEvenFill;
-    for (const country of countries) {
-      ctx.beginPath();
+    for (const rings of land) {
       let visible = false;
-      for (const ring of country.rings) {
-        const projected = GlobeMath.projectRing(view, ring);
-        const contours = GlobeMath.clipRing(projected, view.radius, ring.ccw);
-        for (const contour of contours) {
+      for (const { ring, min, max } of rings) {
+        // Skip rings whose entire bounding box is behind the limb.
+        const depth = frontX * (frontX < 0 ? min[0] : max[0])
+          + frontY * (frontY < 0 ? min[1] : max[1])
+          + frontZ * (frontZ < 0 ? min[2] : max[2]);
+        if (depth < -1e-10) continue;
+        const projected = GlobeMath.projectRing(projection, ring);
+        const contours = GlobeMath.clipRing(projected, radius, ring.ccw);
+        if (!visible && contours.length) {
+          ctx.beginPath();
           visible = true;
+        }
+        for (const contour of contours) {
           const first = contour[0].points[0];
           ctx.moveTo(first.x, first.y);
           for (const chain of contour) {
@@ -100,15 +131,17 @@ Canvas {
               ctx.lineTo(point.x, point.y);
             if (chain.arc) {
               const arc = chain.arc;
-              ctx.arc(0, 0, view.radius, arc.start, arc.end, arc.ccw);
+              ctx.arc(0, 0, radius, arc.start, arc.end, arc.ccw);
             }
           }
           ctx.closePath();
         }
-        if (contours.length) visibleRings.push(projected);
+        if (detailed && contours.length) visibleRings.push(projected);
       }
       if (visible) ctx.fill();
     }
+
+    if (!detailed) return;
 
     // Stroke original edges in one path so shared borders don't build up
     // opacity and the fill's synthetic limb arcs don't become coastlines.
@@ -118,7 +151,7 @@ Canvas {
       if (previous.z > 0) ctx.moveTo(previous.x, previous.y);
       for (const point of ring) {
         if ((previous.z > 0) !== (point.z > 0)) {
-          const edge = GlobeMath.limbPoint(previous, point, view.radius);
+          const edge = GlobeMath.limbPoint(previous, point, radius);
           if (point.z > 0) ctx.moveTo(edge.x, edge.y);
           else ctx.lineTo(edge.x, edge.y);
         }
@@ -126,8 +159,8 @@ Canvas {
         previous = point;
       }
     }
-    ctx.lineWidth = 0.9;
-    ctx.strokeStyle = Commons.Util.alpha(foreground, 0.24);
+    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = Commons.Util.alpha(foreground, light ? 0.20 : 0.22);
     ctx.stroke();
   }
 
@@ -183,20 +216,22 @@ Canvas {
 
     ctx.save();
     ctx.translate(width / 2, height / 2);
-    if (!oceanGradient || oceanRadius !== radius) {
-      const gradient = ctx.createRadialGradient(-0.30 * radius, -0.34 * radius, 0, 0, 0, radius);
-      gradient.addColorStop(0, Qt.lighter(background, light ? 1.06 : 1.32));
+    if (!oceanGradient) {
+      const gradient = ctx.createRadialGradient(-0.30, -0.34, 0, 0, 0, 1);
+      gradient.addColorStop(0, Qt.lighter(background, light ? 1.03 : 1.18));
       gradient.addColorStop(0.62, background);
-      gradient.addColorStop(1, Qt.darker(background, light ? 1.12 : 1.45));
+      gradient.addColorStop(1, Qt.darker(background, light ? 1.20 : 1.52));
       oceanGradient = gradient;
-      oceanRadius = radius;
     }
+    ctx.save();
+    ctx.scale(radius, radius);
     ctx.fillStyle = oceanGradient;
     ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, 2 * Math.PI);
+    ctx.arc(0, 0, 1, 0, 2 * Math.PI);
     ctx.fill();
+    ctx.restore();
 
-    drawGrid(ctx);
+    if (!inMotion) drawGrid(ctx);
     drawLand(ctx);
     drawNight(ctx);
 
