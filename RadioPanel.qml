@@ -289,7 +289,7 @@ KeyboardPanel {
   // ---- derived text ----
   readonly property string placeLine: {
     if (globeCard.hoveredIso !== "") return displayByIso[globeCard.hoveredIso] || globeCard.hoveredIso;
-    if (playing && currentStation) return Model.stationLabel(currentStation) || currentStation.name;
+    if (currentStation) return Model.stationLabel(currentStation) || currentStation.name;
     if (!countries.length) return strings.t("panel.loadingDial");
     return strings.tn("panel.countryCount", countries.length).arg(Commons.I18n.formatNumber(countries.length));
   }
@@ -465,7 +465,7 @@ KeyboardPanel {
             anchors.verticalCenter: parent.verticalCenter
             spacing: Style.space(4)
             Button {
-              iconText: Glyph.help
+              iconText: Glyph.helpOutline
               tooltipText: strings.t("panel.keys")
               selected: root.helpOpen
               onClicked: root.helpOpen = !root.helpOpen
@@ -505,6 +505,7 @@ KeyboardPanel {
           currentStation: root.currentStation
           playing: root.playing
           buffering: root.buffering
+          failed: root.failed
           favoriteIds: root.favoriteIds
           selectedIso: root.selectedIso
           playingIso: root.playingIso
@@ -538,7 +539,7 @@ KeyboardPanel {
           Column {
             anchors.fill: parent
             anchors.topMargin: Style.space(4)
-            spacing: Style.space(3)
+            spacing: Style.space(5)
             Text {
               text: strings.t("help.title")
               color: root.fg
@@ -554,14 +555,14 @@ KeyboardPanel {
                 ["Enter", "help.enter"], ["Space", "help.space"], ["F", "help.favorite"],
                 ["R", "help.random"], ["Shift+R", "help.reload"], ["S", "help.hover"],
                 ["M", "help.mute"], ["+ −", "help.volume"], ["[ ]  Ctrl+←→", "help.tabs"],
-                ["Shift+←↑→↓", "help.rotate"], ["Tab", "help.panel"], ["?", "help.toggle"]
+                ["Shift + ← ↑ → ↓", "help.rotate"], ["Tab", "help.panel"], ["?", "help.toggle"]
               ]
               Item {
                 required property var modelData
                 width: help.width
                 height: Style.space(20)
                 Text {
-                  width: Style.space(120)
+                  width: Style.space(104)
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
                   text: parent.modelData[0]
@@ -572,7 +573,7 @@ KeyboardPanel {
                 }
                 Text {
                   anchors.left: parent.left
-                  anchors.leftMargin: Style.space(124)
+                  anchors.leftMargin: Style.space(108)
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText

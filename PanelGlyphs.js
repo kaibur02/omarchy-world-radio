@@ -20,6 +20,7 @@ var minus = "󰍴"; // U+F0374
 var locate = "󰆤"; // U+F01A4
 var shuffle = "󰒝"; // U+F049D
 var help = "󰋗"; // U+F02D7
+var helpOutline = "󰘥"; // U+F0625
 var search = "󰍉"; // U+F0349
 var refresh = "󰑐"; // U+F0450
 var alert = "󰀦"; // U+F0026
