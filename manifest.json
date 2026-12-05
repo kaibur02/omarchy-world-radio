@@ -2,10 +2,20 @@
   "schemaVersion": 1,
   "id": "io.github.kaibur02.omarchy-world-radio",
   "name": "World Radio",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "author": "kaibur02",
   "license": "MIT",
-  "description": "Spinning world globe in the bar. Click for a big globe of every country; hover a country, city or town to play its live radio.",
+  "homepage": "https://github.com/kaibur02/omarchy-world-radio",
+  "repository": "https://github.com/kaibur02/omarchy-world-radio",
+  "keywords": [
+    "radio",
+    "world",
+    "globe",
+    "music",
+    "stations",
+    "internet-radio"
+  ],
+  "description": "A world globe in the bar. Open it to spin, zoom and pick any country, then play live internet radio from radio-browser.info.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +24,7 @@
   },
   "barWidget": {
     "displayName": "World Radio",
-    "description": "Globe icon next to Weather. Click opens a big world globe; hovering countries/cities/towns plays live radio from there.",
+    "description": "Globe icon in the bar. Click to open the world globe, then hover or click a country to play its live radio. Right-click toggles playback, middle-click opens radio.garden.",
     "category": "Media",
     "allowMultiple": false,
     "defaultSection": "center",
