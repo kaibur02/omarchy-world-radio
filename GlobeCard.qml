@@ -18,8 +18,8 @@ Item {
   property bool surfActive: false
   property string surfDwellKey: ""
   property string tuningText: ""
-  readonly property string tuningName: surfDwellKey !== "" && surfDwellKey === globe.hoveredKey
-    ? globe.hoveredPoint.name : ""
+  readonly property string tuningName: surfDwellKey !== "" && surfDwellKey === globeView.hoveredKey
+    ? globeView.hoveredPoint.name : ""
   property bool autoSpin: false
   property bool showTerminator: false
   property string title: ""
@@ -33,23 +33,23 @@ Item {
   signal hoverExited(string key)
   signal interacted()
 
-  readonly property alias globe: globe
-  readonly property string hoveredIso: globe.hoveredIso
+  readonly property alias globe: globeView
+  readonly property string hoveredIso: globeView.hoveredIso
   readonly property color fg: Commons.Color.popups.text
   readonly property color bg: Commons.Color.popups.background
 
-  function flyTo(lat, lon) { globe.flyTo(lat, lon); }
+  function flyTo(lat, lon) { globeView.flyTo(lat, lon); }
   function flyToIso(iso) {
     const ll = Model.coordFor(iso);
-    globe.flyTo(ll[0], ll[1]);
+    globeView.flyTo(ll[0], ll[1]);
   }
-  function zoomBy(factor) { globe.zoomTo(globe.zoom * factor); }
+  function zoomBy(factor) { globeView.zoomTo(globeView.zoom * factor); }
   function recenter(lat, lon) {
     if (Number.isFinite(lat) && Number.isFinite(lon)) {
-      globe.flyTo(lat, lon);
+      globeView.flyTo(lat, lon);
     } else {
-      globe.flyTo(22, 15);
-      globe.zoomTo(1);
+      globeView.flyTo(22, 15);
+      globeView.zoomTo(1);
     }
   }
   function formatCoordinates(lat, lon) {
@@ -59,7 +59,7 @@ Item {
   }
 
   Globe {
-    id: globe
+    id: globeView
     anchors.fill: parent
     visible: root.popupOpen
     popupOpen: root.popupOpen
@@ -84,7 +84,7 @@ Item {
     TapHandler {
       gesturePolicy: TapHandler.DragThreshold
       onPressedChanged: {
-        if (pressed && globe.previewKey) root.hoverExited(globe.previewKey);
+        if (pressed && globeView.previewKey) root.hoverExited(globeView.previewKey);
         if (pressed) root.interacted();
       }
     }
@@ -115,7 +115,7 @@ Item {
     }
     Text {
       textFormat: Text.PlainText
-      text: root.formatCoordinates(globe.centerLat, globe.centerLon)
+      text: root.formatCoordinates(globeView.centerLat, globeView.centerLon)
       color: Util.alpha(root.fg, 0.55)
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
@@ -172,7 +172,7 @@ Item {
       tooltipText: root.tips.zoomIn || ""
       background: Util.alpha(root.bg, 0.90)
       bordered: true
-      enabled: globe.zoom < 7.99
+      enabled: globeView.zoom < 7.99
       opacity: enabled ? 1 : 0.45
       onClicked: { root.interacted(); root.zoomBy(1.25); }
     }
@@ -181,7 +181,7 @@ Item {
       tooltipText: root.tips.zoomOut || ""
       background: Util.alpha(root.bg, 0.90)
       bordered: true
-      enabled: globe.zoom > 0.86
+      enabled: globeView.zoom > 0.86
       opacity: enabled ? 1 : 0.45
       onClicked: { root.interacted(); root.zoomBy(0.8); }
     }

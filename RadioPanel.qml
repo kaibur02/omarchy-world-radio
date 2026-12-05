@@ -100,11 +100,11 @@ KeyboardPanel {
   readonly property string trimmedSearch: searchText.trim()
   readonly property bool searchActive: tabIndex === 0 && trimmedSearch.length >= 2
   readonly property var globePoints: {
-    var out = [];
-    for (var i = 0; i < countries.length; i++) {
-      var c = countries[i];
+    let out = [];
+    for (let i = 0; i < countries.length; i++) {
+      let c = countries[i];
       if (!c || c.count < 1) continue;
-      var ll = Model.coordFor(c.iso);
+      let ll = Model.coordFor(c.iso);
       // Keep the raw API name for station fetches (the API matches exact
       // names like "The United States Of America"); `display` is for paint.
       out.push({ iso: c.iso, name: c.name, display: Model.prettyCountry(c.name), lat: ll[0], lon: ll[1], count: c.count });
@@ -112,18 +112,18 @@ KeyboardPanel {
     return out;
   }
   readonly property var displayByIso: {
-    var out = ({});
-    for (var i = 0; i < globePoints.length; i++) out[globePoints[i].iso] = globePoints[i].display;
+    let out = ({});
+    for (let i = 0; i < globePoints.length; i++) out[globePoints[i].iso] = globePoints[i].display;
     return out;
   }
   // Station dots for the zoomed globe: the selected country's stations that
   // carry coordinates (geo_lat / geo_long).
   readonly property var stationDots: {
-    var out = [];
-    for (var i = 0; i < stations.length && out.length < 400; i++) {
-      var s = stations[i];
+    let out = [];
+    for (let i = 0; i < stations.length && out.length < 400; i++) {
+      let s = stations[i];
       if (!s) continue;
-      var lat = Number(s.geo_lat), lon = Number(s.geo_long);
+      let lat = Number(s.geo_lat), lon = Number(s.geo_long);
       if (!isFinite(lat) || !isFinite(lon) || (lat === 0 && lon === 0)) continue;
       out.push({ uuid: s.uuid, iso: s.countrycode, name: s.name, lat: lat, lon: lon, count: 1 });
     }
@@ -131,9 +131,9 @@ KeyboardPanel {
   }
   readonly property var filteredCountries: {
     var q = searchText.trim().toLowerCase();
-    var out = [];
-    for (var i = 0; i < countries.length; i++) {
-      var c = countries[i];
+    let out = [];
+    for (let i = 0; i < countries.length; i++) {
+      let c = countries[i];
       if (q !== "" && String(Model.prettyCountry(c.name)).toLowerCase().indexOf(q) < 0
           && String(c.iso).toLowerCase().indexOf(q) < 0) continue;
       out.push(c);
@@ -154,12 +154,12 @@ KeyboardPanel {
     var rows = Array.isArray(list) ? list : [];
     var q = String(query || "").toLowerCase();
     if (q === "") return rows;
-    var out = [];
-    for (var i = 0; i < rows.length; i++) {
-      var s = rows[i];
+    let out = [];
+    for (let i = 0; i < rows.length; i++) {
+      let s = rows[i];
       if (!s) continue;
-      var tags = Array.isArray(s.tags) ? s.tags.join(" ") : String(s.tags || "");
-      var hay = (String(s.name || "") + " " + String(s.country || "") + " " + String(s.state || "")
+      let tags = Array.isArray(s.tags) ? s.tags.join(" ") : String(s.tags || "");
+      let hay = (String(s.name || "") + " " + String(s.country || "") + " " + String(s.state || "")
         + " " + String(s.countrycode || "") + " " + tags).toLowerCase();
       if (hay.indexOf(q) >= 0) out.push(s);
     }
@@ -198,7 +198,7 @@ KeyboardPanel {
     searchText = "";
     setTab(0);
     cursorIndex = -1;
-    globeCard.flyToIso(iso);
+    globeCardView.flyToIso(iso);
     root.countrySelected(iso, name);
     focusKeys();
   }
@@ -215,11 +215,11 @@ KeyboardPanel {
   }
   function cursorStation() {
     if (tabIndex === 1) return null;
-    var i = keyboardCursor && cursorIndex >= 0 ? cursorIndex : -1;
+    let i = keyboardCursor && cursorIndex >= 0 ? cursorIndex : -1;
     return i >= 0 && i < stationRows.length ? stationRows[i] : null;
   }
   function activateCursor() {
-    var i = cursorIndex >= 0 ? cursorIndex : 0;
+    let i = cursorIndex >= 0 ? cursorIndex : 0;
     if (tabIndex === 1) {
       if (i < filteredCountries.length) chooseCountry(filteredCountries[i].iso, filteredCountries[i].name);
     } else if (i < stationRows.length) {
@@ -227,7 +227,7 @@ KeyboardPanel {
     }
   }
   function toggleFavoriteAtCursor() {
-    var s = cursorStation() || currentStation;
+    let s = cursorStation() || currentStation;
     if (s) root.favoriteToggled(s);
   }
   function stepVolume(delta) {
@@ -244,15 +244,15 @@ KeyboardPanel {
   }
   function recenterGlobe() {
     var iso = playingIso || selectedIso;
-    var s = currentStation;
+    let s = currentStation;
     if (playing && s && isFinite(Number(s.geo_lat)) && isFinite(Number(s.geo_long))
         && !(Number(s.geo_lat) === 0 && Number(s.geo_long) === 0)) {
-      globeCard.recenter(Number(s.geo_lat), Number(s.geo_long));
+      globeCardView.recenter(Number(s.geo_lat), Number(s.geo_long));
     } else if (iso) {
-      var ll = Model.coordFor(iso);
-      globeCard.recenter(ll[0], ll[1]);
+      let ll = Model.coordFor(iso);
+      globeCardView.recenter(ll[0], ll[1]);
     } else {
-      globeCard.recenter(NaN, NaN);
+      globeCardView.recenter(NaN, NaN);
     }
   }
   onOpenChanged: if (!open) {
@@ -264,7 +264,7 @@ KeyboardPanel {
 
   // Follow a tune that did not come from the globe under the pointer (Random,
   // media keys, the rail).
-  onPlayingIsoChanged: if (open && playingIso !== "" && globeCard.hoveredIso === "") globeCard.flyToIso(playingIso)
+  onPlayingIsoChanged: if (open && playingIso !== "" && globeCardView.hoveredIso === "") globeCardView.flyToIso(playingIso)
 
   // Timers are not Items, so they live under a plain holder.
   Item {
@@ -293,7 +293,7 @@ KeyboardPanel {
 
   // ---- derived text ----
   readonly property string placeLine: {
-    if (globeCard.hoveredIso !== "") return displayByIso[globeCard.hoveredIso] || globeCard.hoveredIso;
+    if (globeCardView.hoveredIso !== "") return displayByIso[globeCardView.hoveredIso] || globeCardView.hoveredIso;
     if (currentStation) return Model.stationLabel(currentStation) || currentStation.name;
     if (!countries.length) return strings.t("panel.loadingDial");
     return strings.tn("panel.countryCount", countries.length).arg(Commons.I18n.formatNumber(countries.length));
@@ -304,7 +304,7 @@ KeyboardPanel {
   readonly property string listHeader: {
     if (tabIndex !== 0) return "";
     if (searchActive) {
-      var n = searchResults.length;
+      let n = searchResults.length;
       return strings.tn("panel.results", n).arg(Commons.I18n.formatNumber(n)) + " · “" + trimmedSearch + "”";
     }
     if (!selectedName) return "";
@@ -341,7 +341,7 @@ KeyboardPanel {
   })
 
   // The globe column, for harnesses that need to frame the camera.
-  readonly property alias globeCard: globeCard
+  readonly property alias globeCard: globeCardView
 
   focusTarget: keys
   contentWidth: root.fittedContentWidth(Style.space(980))
@@ -387,7 +387,7 @@ KeyboardPanel {
         [Qt.Key_Left]: Globe.RotateLeft, [Qt.Key_Right]: Globe.RotateRight,
         [Qt.Key_Up]: Globe.RotateUp, [Qt.Key_Down]: Globe.RotateDown
       })
-      onActiveFocusChanged: if (!activeFocus && globeCard) globeCard.globe.stopKeyRotation()
+      onActiveFocusChanged: if (!activeFocus && globeCardView) globeCardView.globe.stopKeyRotation()
 
       Keys.onPressed: function (event) {
         const ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
@@ -396,12 +396,12 @@ KeyboardPanel {
         if (ctrl && event.key === Qt.Key_Left) root.stepTab(-1);
         else if (ctrl && event.key === Qt.Key_Right) root.stepTab(1);
         else if (shift && !ctrl && arrow) {
-          if (!event.isAutoRepeat) globeCard.globe.pressRotationKey(arrow);
+          if (!event.isAutoRepeat) globeCardView.globe.pressRotationKey(arrow);
         } else return;
         event.accepted = true;
       }
       Keys.onReleased: function (event) {
-        const globe = globeCard.globe;
+        const globe = globeCardView.globe;
         const released = event.key === Qt.Key_Shift ? globe.heldArrows
           : globe.heldArrows & (rotationKeys[event.key] || 0);
         if (!released) return;
@@ -416,7 +416,7 @@ KeyboardPanel {
       readonly property real railWidth: Math.min(Style.space(340), Math.round(width * 0.5))
 
       GlobeCard {
-        id: globeCard
+        id: globeCardView
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -433,7 +433,7 @@ KeyboardPanel {
         surfActive: root.surfActive
         surfDwellKey: root.surfDwellKey
         hint: strings.t(root.showSurfHint ? "surf.hint" : "globe.hint")
-        tuningText: globeCard.tuningName ? strings.t("surf.tuning").arg(globeCard.tuningName) : ""
+        tuningText: globeCardView.tuningName ? strings.t("surf.tuning").arg(globeCardView.tuningName) : ""
         tips: root.tips
         onCountryHovered: function (key, iso, name) { root.countryHovered(key, iso, name); }
         onStationHovered: function (key, uuid) {

@@ -75,7 +75,8 @@ Item {
 
   function silenceSound() {
     soundPending = false;
-    if (sound.item) sound.item.stop();
+    const loaded = sound.item as SoundEffect;
+    if (loaded) loaded.stop();
   }
 
   function playSound() {
@@ -87,7 +88,7 @@ Item {
   }
 
   function playLoadedSound() {
-    const effect = sound.item;
+    const effect = sound.item as SoundEffect;
     if (!soundPending || !effect || effect.status !== SoundEffect.Ready) return;
     soundPending = false;
     effect.play();

@@ -55,7 +55,7 @@ Item {
 
   readonly property bool countryTab: tabIndex === 1
   readonly property int rowCount: countryTab ? countryRows.length : stationRows.length
-  readonly property alias searchField: searchField
+  readonly property alias searchField: searchInput
   readonly property color fg: Commons.Color.popups.text
 
   property PointerMoveGate stationMotion: PointerMoveGate { referenceItem: stationList }
@@ -63,7 +63,7 @@ Item {
   onStationRowsChanged: if (stationMotion) stationMotion.reset()
   onCountryRowsChanged: if (countryMotion) countryMotion.reset()
 
-  function focusSearch() { searchField.forceActiveFocus(); searchField.selectAll(); }
+  function focusSearch() { searchInput.forceActiveFocus(); searchInput.selectAll(); }
   function scrollToCursor() {
     if (cursorIndex < 0) return;
     const view = countryTab ? countryList : stationList;
@@ -73,7 +73,7 @@ Item {
 
   // ---- search ----
   TextField {
-    id: searchField
+    id: searchInput
     anchors.top: parent.top
     anchors.left: parent.left
     anchors.right: parent.right
@@ -89,14 +89,14 @@ Item {
     // Typing replaces any binding, so mirror panel-side changes (clear, country pick) by hand.
     Connections {
       target: root
-      function onSearchTextChanged() { if (searchField.text !== root.searchText) searchField.text = root.searchText; }
+      function onSearchTextChanged() { if (searchInput.text !== root.searchText) searchInput.text = root.searchText; }
     }
     onAccepted: root.searchAccepted()
     Keys.onEscapePressed: function (event) { root.searchLeft(); event.accepted = true; }
     Keys.onDownPressed: function (event) { root.searchNavigatedDown(); event.accepted = true; }
 
     Item {
-      visible: searchField.text !== ""
+      visible: searchInput.text !== ""
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
       width: Style.space(28)
@@ -115,7 +115,7 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onClicked: { root.searchEdited(""); searchField.forceActiveFocus(); }
+        onClicked: { root.searchEdited(""); searchInput.forceActiveFocus(); }
       }
       ToolTip.visible: clearArea.containsMouse && root.clearTip !== ""
       ToolTip.text: root.clearTip
@@ -126,7 +126,7 @@ Item {
   // ---- tabs ----
   Item {
     id: tabBar
-    anchors.top: searchField.bottom
+    anchors.top: searchInput.bottom
     anchors.topMargin: Style.space(6)
     anchors.left: parent.left
     anchors.right: parent.right
@@ -199,7 +199,7 @@ Item {
     clip: true
 
     Text {
-      id: header
+      id: headerLabel
       visible: text !== "" && !root.countryTab
       anchors.top: parent.top
       anchors.left: parent.left
@@ -221,7 +221,7 @@ Item {
 
     ListView {
       id: stationList
-      anchors.top: header.bottom
+      anchors.top: headerLabel.bottom
       anchors.bottom: parent.bottom
       anchors.left: parent.left
       anchors.right: parent.right
