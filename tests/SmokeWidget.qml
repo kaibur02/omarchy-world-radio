@@ -23,7 +23,7 @@ Radio.Widget {
   selectedIso: "DE"
   selectedName: "Germany"
   stations: [
-    station("a1", "Example FM", "Berlin", "MP3", 128, 52.52, 13.40),
+    station("a1", "Lindenhof FM", "Berlin", "MP3", 128, 52.52, 13.40),
     station("a2", "Nordlicht Radio", "Hamburg", "AAC", 64, 53.55, 9.99),
     station("a3", "Rhein Jazz", "Cologne", "MP3", 192, 50.94, 6.96),
     station("a4", "Bayern Klassik with a very long station name that must elide", "Munich", "AAC", 128, 48.14, 11.58),
