@@ -117,7 +117,118 @@ for (const offset of [0, Math.PI - .25]) {
     verifyContours(tangent);
 }
 
+// Two one-vertex spikes poking over the limb, one of them with its limb
+// crossings in the opposite order (the narrow-spike case in 110m outlines).
+// The crossing sequence is not alternating; neither arc may sweep a full turn.
+const spikes = [[1.02, -.2], [1, .01], [.99, -.2], [1.5, -.5],
+                [1.99, -.2], [2, .01], [2.02, -.2], [1.5, -.6]];
+for (const ccw of [false, true]) {
+    const contours = clip(spikes, ccw);
+    assert.equal(contours.length, 2);
+    verifyContours(contours);
+    for (const contour of contours) {
+        for (const { arc } of contour) {
+            if (!arc)
+                continue;
+            const sweep = ccw ? (arc.start - arc.end + turn) % turn : (arc.end - arc.start + turn) % turn;
+            assert.ok(sweep < .1, 'spike arc sweeps ' + sweep);
+        }
+    }
+}
+
 const baked = prepareCountries(countries);
+
+// Rasterised even-odd fill of every country against hitCountry ground truth.
+// The old pairing of limb crossings flooded the whole disc with one country at
+// views where a narrow spike straddles the limb. The fill is rebuilt from the
+// contours (arcs sampled) so a wrong-way limb sweep shows up as a mismatch.
+function contourPolygon(contour, limb) {
+    const polygon = [];
+    for (const { points, arc } of contour) {
+        for (const p of points)
+            polygon.push(p.x, p.y);
+        if (!arc)
+            continue;
+        const raw = arc.ccw ? arc.start - arc.end : arc.end - arc.start;
+        const sweep = ((raw % turn) + turn) % turn * (arc.ccw ? -1 : 1);
+        for (let i = 0; i <= 32; i++) {
+            const angle = arc.start + sweep * i / 32;
+            polygon.push(limb * Math.cos(angle), limb * Math.sin(angle));
+        }
+    }
+    const xs = polygon.filter((_, i) => i % 2 === 0), ys = polygon.filter((_, i) => i % 2 === 1);
+    polygon.minX = Math.min(...xs);
+    polygon.maxX = Math.max(...xs);
+    polygon.minY = Math.min(...ys);
+    polygon.maxY = Math.max(...ys);
+    return polygon;
+}
+function polygonContains(polygon, x, y) {
+    if (x < polygon.minX || x > polygon.maxX || y < polygon.minY || y > polygon.maxY)
+        return false;
+    let inside = false;
+    for (let i = 0, j = polygon.length - 2; i < polygon.length; j = i, i += 2) {
+        if ((polygon[i + 1] > y) !== (polygon[j + 1] > y)
+                && x < (polygon[j] - polygon[i]) * (y - polygon[i + 1]) / (polygon[j + 1] - polygon[i + 1]) + polygon[i])
+            inside = !inside;
+    }
+    return inside;
+}
+// Worst per-country disagreement (grid samples) between fill and hitCountry.
+function worstFillMismatch(centerLat, centerLon, zoom, spacing) {
+    const camera = createProjection(centerLat, centerLon, radius, zoom);
+    const limb = camera.radius;
+    const shapes = [];
+    for (const { country, rings } of baked) {
+        const polygons = [];
+        for (const ring of rings) {
+            for (const contour of clipRing(projectRing(camera, ring), limb, ring.ccw))
+                polygons.push(contourPolygon(contour, limb));
+        }
+        if (polygons.length)
+            shapes.push({ iso: country.iso, polygons });
+    }
+    const mismatches = new Map();
+    const count = iso => mismatches.set(iso, (mismatches.get(iso) || 0) + 1);
+    for (let y = -limb; y <= limb; y += spacing) {
+        for (let x = -limb; x <= limb; x += spacing) {
+            if (x * x + y * y > (limb - 2) * (limb - 2))
+                continue;
+            const expected = hitCountry(camera, baked, x, y);
+            let covered = false;
+            for (const { iso, polygons } of shapes) {
+                let crossings = 0;
+                for (const polygon of polygons)
+                    crossings += polygonContains(polygon, x, y) ? 1 : 0;
+                const filled = crossings % 2 === 1;
+                if (iso === expected)
+                    covered = filled;
+                if (filled !== (iso === expected))
+                    count(iso);
+            }
+            if (expected && !covered && !shapes.some(shape => shape.iso === expected))
+                count(expected);
+        }
+    }
+    return Math.max(0, ...mismatches.values());
+}
+
+// A handful of samples may land on a shared border; a flood is hundreds.
+const boundaryTolerance = 4;
+assert.ok(worstFillMismatch(-35.9, -153.1, 1, 4) <= boundaryTolerance, 'VE flood at -35.9, -153.1');
+const sweepStart = performance.now();
+let sweptViews = 0;
+for (const zoom of [1, 2.5]) {
+    for (let lat = -90; lat <= 90; lat += 5) {
+        for (let lon = -180; lon < 180; lon += 5) {
+            const worst = worstFillMismatch(lat, lon, zoom, 14);
+            sweptViews++;
+            assert.ok(worst <= boundaryTolerance,
+                'fill disagrees with hitCountry by ' + worst + ' samples at ' + lat + ', ' + lon + ' zoom ' + zoom);
+        }
+    }
+}
+console.log('Fill sweep: ' + sweptViews + ' views in ' + ((performance.now() - sweepStart) / 1000).toFixed(1) + ' s');
 function hit(lat, lon, centerLat = lat, centerLon = lon) {
     var camera = createProjection(centerLat, centerLon, radius, 1.6);
     var point = project(camera, lat, lon);
