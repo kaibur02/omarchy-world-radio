@@ -38,12 +38,6 @@ Drag the globe to spin it, then zoom in to reveal individual station dots. After
 
 ![Gruvbox globe zoomed over Central Europe with a Surf dwell ring around a station dot](docs/surf-zoom.png)
 
-### See where night falls
-
-Turn on `showTerminator` to see the night side of Earth as you browse. The boundary follows the sun as the day progresses.
-
-![Retro 82 globe with daylight over the Americas and night shading across the Atlantic](docs/night-terminator.png)
-
 ### Find stations and make them yours
 
 Search by station name, tag, country, or state. Save up to 200 favorites, revisit up to 30 recent stations, or press `?` to see the keyboard shortcuts.

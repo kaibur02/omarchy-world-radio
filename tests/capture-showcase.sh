@@ -52,7 +52,6 @@ ffmpeg -hide_banner -loglevel error -filter_complex_threads 1 -framerate 1 \
   -loop 0 -final_delay 100 "$work/media/themes-cycle.gif"
 
 magick "$work/raw/surf.png" -resize '880x>' -strip "$work/media/surf-zoom.png"
-magick "$work/raw/night.png" -resize '880x>' -strip "$work/media/night-terminator.png"
 for shot in browse help; do
   # Keep the rail and shortcuts legible side by side at GitHub's content width.
   magick "$work/raw/$shot.png" -gravity northeast -crop 530x0+0+0 +repage "$work/$shot.png"
