@@ -5,7 +5,7 @@ set -euo pipefail
 
 tests=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(dirname -- "$tests")
-output=${1:-$(dirname -- "$repo")/project/evidence}
+output=${1:-$repo/tests/out}
 omarchy plugin validate "$repo"
 
 for command in sway grim quickshell jq; do
@@ -108,6 +108,6 @@ if [[ ! -s $work/bar.png || ! -s $WORLD_RADIO_POPUP_IMAGE ]]; then
   printf 'World Radio smoke did not capture both render states.\n' >&2
   exit 1
 fi
-cp -- "$work/bar.png" "$output/T-003-bar.png"
-cp -- "$WORLD_RADIO_POPUP_IMAGE" "$output/T-003-popup.png"
+cp -- "$work/bar.png" "$output/bar.png"
+cp -- "$WORLD_RADIO_POPUP_IMAGE" "$output/popup.png"
 printf 'World Radio bar and popup passed with no QML errors. Renders saved to %s\n' "$output"
