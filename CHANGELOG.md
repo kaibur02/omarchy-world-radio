@@ -3,6 +3,18 @@
 All notable changes to World Radio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.0.1] - 2026-12-05
+
+### Fixed
+- The globe no longer flashes to a solid colour at certain angles. A country
+  lying across the globe's edge could close its outline the long way round and
+  fill the whole disc; limb clipping now keeps the edge crossings in order.
+
+### Added
+- README showcase: live theme matching across six Omarchy themes, Surf, search
+  and favorites, keyboard shortcuts, and bar icon states.
+- README "Update" section.
+
 ## [2.0.0] - 2026-12-05
 
 ### Added
