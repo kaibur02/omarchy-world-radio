@@ -76,9 +76,6 @@ Panel {
     if (directory.loadingCountries) return strings.t("directory.loading");
     return strings.t("widget.hint");
   }
-  readonly property string barTooltip: player.playing || player.buffering
-    ? Logic.safeTooltip(player.buffering ? statusText : nowPlayingText) : strings.t("widget.tooltip");
-
   property var hostWidget: null
   readonly property var barIdentity: hostWidget || root
   readonly property bool opened: controller.open
@@ -315,12 +312,6 @@ Panel {
     else if (useFirstStation) resumePlayback();
   }
 
-  function barPlayback() {
-    if (canStop) stopPlayback();
-    else if (heldStation) resumePlayback();
-    else resumeLastStation();
-  }
-
   visible: true
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -351,14 +342,153 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: "\uf0ac"
-    active: player.playing
-    tooltipText: root.barTooltip
+    text: "󰇧"
     slotSize: Style.bar.statusSlot
+    active: player.playing || player.buffering || player.playbackFailed
+    activeColor: player.playbackFailed ? Commons.Color.urgent
+      : Util.alpha(Commons.Color.accent, pulse.running ? pulseOpacity : 1)
+    tooltipText: {
+      const volume = Commons.I18n.formatNumber(Math.round((player.muted ? 0 : root.volume) * 100));
+      if (showWheelVolume && !player.playing)
+        return strings.t("bar.volume", "Volume: %1%").arg(volume);
+      if (player.playbackFailed) {
+        const error = tooltipPart(strings.t(player.errorKey), 160).replace(/\.$/, "");
+        return strings.t("bar.error", "%1: right-click to retry").arg(error);
+      }
+      const station = player.currentStation;
+      const name = tooltipPart(station ? station.name : "", 80) || strings.t("player.unknownStation");
+      if (player.buffering) return strings.t("bar.buffering", "Tuning %1").arg(name);
+      if (player.playing) {
+        const country = station ? Model.prettyCountry(station.country) || station.countrycode : "";
+        const detail = tooltipPart(player.nowTitle || country, 100);
+        const format = detail ? strings.t("bar.playing", "%1 · %2 · %3%")
+          : strings.t("bar.playingVolume", "%1 · %2%");
+        const parts = detail ? [name, detail, volume] : [name, volume];
+        return format.replace(/%([123])/g, (_, position) => parts[position - 1]);
+      }
+      return strings.t("bar.idle", "World Radio: click for the globe");
+    }
+
+    property real pulseOpacity: 1
+    property int wheelRemainder: 0
+    property real pendingWheelVolume: -1
+    property bool showWheelVolume: false
+
+    function tooltipPart(value, limit) {
+      return Logic.safeTooltip(Logic.boundedString(value, limit).replace(/[\uD800-\uDBFF]$/, ""));
+    }
+
+    function playRandomFromBar() {
+      directory.cancelRequest("barRandom");
+      if (root.randomChoices.length) {
+        root.playRandom();
+        return;
+      }
+      root.clearIntent();
+      const token = root.intent;
+      root.resumeIntent = token;
+      if (root.library) root.library.whenLoaded(() => playRandomWhenReady(token));
+      else playRandomWhenReady(token);
+    }
+
+    function playRandomWhenReady(token) {
+      if (!Logic.isCurrent(token, root.resumeIntent)) return;
+      if (root.randomChoices.length) {
+        root.playRandom();
+        return;
+      }
+      const limit = Logic.MAX_STATIONS;
+      const key = "barRandom";
+      const job = directory.beginRequest(key);
+      directory.queryMirrors(key, job, base => Model.topStationsUrl(base, limit),
+        256 * 1024, rows => Model.cleanStationList(rows, limit, "", directory.unknownStationName), list => {
+          if (!Logic.isCurrent(token, root.resumeIntent)) return;
+          root.resumeIntent = 0;
+          const current = root.playbackStation;
+          const choices = (list || []).filter(station => !current || station.uuid !== current.uuid);
+          if (choices.length) root.playStation(choices[Math.floor(Math.random() * choices.length)], choices);
+        });
+    }
+
+    SequentialAnimation {
+      id: pulse
+      running: player.buffering && !Style.reduceMotion
+      loops: Animation.Infinite
+      NumberAnimation {
+        target: button
+        property: "pulseOpacity"
+        from: 1
+        to: 0.45
+        duration: Style.duration(350)
+        easing.type: Easing.InOutSine
+      }
+      NumberAnimation {
+        target: button
+        property: "pulseOpacity"
+        from: 0.45
+        to: 1
+        duration: Style.duration(350)
+        easing.type: Easing.InOutSine
+      }
+    }
+
+    Rectangle {
+      visible: player.playing || player.playbackFailed
+      width: Style.space(4)
+      height: width
+      radius: width / 2
+      anchors.centerIn: parent
+      anchors.horizontalCenterOffset: Style.bar.iconSize / 2
+      anchors.verticalCenterOffset: Style.bar.iconSize / 2
+      color: button.activeColor
+      scale: button.pressScale
+    }
+
+    Timer {
+      id: saveWheelVolume
+      interval: 400
+      onTriggered: {
+        const value = button.pendingWheelVolume;
+        button.pendingWheelVolume = -1;
+        // A newer panel adjustment or settings update takes precedence.
+        if (root.volumePreview !== value) return;
+        root.persistSettings({ volume: value });
+        root.volumePreview = -1;
+      }
+    }
+
+    onTooltipHoveredChanged: {
+      if (tooltipHovered) return;
+      showWheelVolume = false;
+      wheelRemainder = 0;
+    }
+    onTooltipTextChanged: {
+      if (bar && tooltipHovered) bar.showTooltip(button, tooltipText);
+    }
     onPressed: function (b) {
-      if (b === Qt.RightButton) root.barPlayback();
-      else if (b === Qt.MiddleButton) root.openGarden();
-      else root.toggle();
+      showWheelVolume = false;
+      if (b === Qt.LeftButton) root.toggle();
+      else if (b === Qt.MiddleButton) playRandomFromBar();
+      else if (b === Qt.RightButton) {
+        directory.cancelRequest("barRandom");
+        if (root.canStop) root.stopPlayback();
+        else if (player.playbackFailed) root.retryPlayback();
+        else if (root.heldStation) root.resumePlayback();
+        else root.resumeLastStation();
+      }
+    }
+    onWheelMoved: function (delta) {
+      const wheel = Util.wheelSteps(wheelRemainder, delta);
+      wheelRemainder = wheel.remainder;
+      if (wheel.steps === 0) return;
+      const nextVolume = Util.clamp(Math.round((root.volume + wheel.steps * 0.05) * 10000) / 10000, 0, 1);
+      if (wheel.steps > 0) player.muted = false;
+      if (nextVolume !== root.volume) {
+        pendingWheelVolume = nextVolume;
+        root.volumePreview = nextVolume;
+        saveWheelVolume.restart();
+      }
+      showWheelVolume = true;
     }
   }
 
