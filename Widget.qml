@@ -29,9 +29,40 @@ Panel {
   property int intent: 0
   property int directoryIntent: 0
   property int explicitIntent: 0
+  property int resumeIntent: 0
   property string hoverTarget: ""
   property var pendingPreview: null
-  readonly property bool canStop: player.playing || player.buffering || directoryIntent !== 0
+  property var heldStation: null
+  property var heldQueue: []
+  property var previousQueue: null
+  property RadioLibrary library: null
+
+  readonly property var favorites: library ? library.favorites : []
+  readonly property var favoriteIds: library ? library.favoriteIds : ({})
+  readonly property var recents: library ? library.recents : []
+  readonly property var lastStation: library ? library.lastStation : null
+  readonly property var searchResults: directory.searchResults
+  readonly property bool searching: directory.searching
+  readonly property string searchError: directory.searchError
+    ? strings.t(directory.searchError, "Could not search stations. Try again.") : ""
+  readonly property bool playbackFailed: player.playbackFailed
+  readonly property string nowTitle: player.nowTitle
+  readonly property var playbackStation: player.currentStation || heldStation
+  readonly property var playbackQueue: heldStation ? heldQueue : player.queue
+  readonly property var nextStation: Logic.nextStation(playbackQueue, playbackStation)
+  readonly property var previousStation: Logic.previousStation(previousQueue || recents, playbackStation || lastStation)
+  readonly property var randomChoices: {
+    const seen = new Set();
+    if (playbackStation) seen.add(playbackStation.uuid);
+    return playbackQueue.concat(directory.stations, searchResults, favorites, recents).filter(function (station) {
+      if (seen.has(station.uuid)) return false;
+      seen.add(station.uuid);
+      return true;
+    });
+  }
+  readonly property bool canNext: nextStation !== null || randomChoices.length > 0
+  readonly property bool canPrevious: previousStation !== null
+  readonly property bool canStop: player.playing || player.buffering || directoryIntent !== 0 || resumeIntent !== 0
   readonly property string nowPlayingText: {
     if (!player.currentStation) return strings.t("player.nothing");
     const location = Model.stationLabel(player.currentStation);
@@ -53,6 +84,12 @@ Panel {
   readonly property bool opened: controller.open
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  Component.onCompleted: {
+    library = Logic.acquireLibrary(Qt.resolvedUrl("RadioLibrary.qml"), directory.stateDir);
+    if (opened && library) library.ensureLoaded();
+  }
+  Component.onDestruction: Logic.releaseLibrary(library)
 
   function open() {
     controller.show();
@@ -76,11 +113,13 @@ Panel {
 
   onOpenedChanged: {
     if (opened) {
+      if (library) library.ensureLoaded();
       directory.ensureData(false);
     } else {
       setCenterHoverRevealSuppressed(false);
       clearIntent();
       directory.cancelBrowse();
+      directory.cancelSearch();
     }
   }
 
@@ -104,7 +143,7 @@ Panel {
       root.directoryIntent = 0;
       root.explicitIntent = 0;
       if (list.length && (!preview || player.playingIso !== iso))
-        player.play(list[0], list, preview ? token : 0);
+        root.startStation(list[0], list, preview ? token : 0);
     }
   }
 
@@ -112,7 +151,30 @@ Panel {
     id: player
     volume: root.volume
     allowedPreview: root.opened && root.hoverPlay && root.hoverTarget !== "" ? root.intent : 0
-    onStreamStarted: function (station) { directory.reportClick(station); }
+    onStreamStarted: function (station) {
+      if (root.library) root.library.recordStation(station);
+      directory.reportClick(station);
+    }
+  }
+
+  MprisBridge {
+    id: mpris
+    readonly property var station: root.playbackStation
+    active: playing || root.heldStation !== null
+    playing: player.playing || player.buffering
+    title: station ? station.name : ""
+    artist: Model.stationLabel(station)
+    artUrl: station ? station.favicon : ""
+    volume: player.muted ? 0 : player.volume
+    canNext: root.canNext
+    canPrevious: root.canPrevious
+    onPlayRequested: root.resumePlayback()
+    onPauseRequested: root.pausePlayback()
+    onPlayPauseRequested: playing ? root.pausePlayback() : root.resumePlayback()
+    onStopRequested: root.stopPlayback()
+    onNextRequested: root.playNext()
+    onPreviousRequested: root.playPrevious()
+    onRaiseRequested: root.open()
   }
 
   function clearIntent() {
@@ -122,6 +184,7 @@ Panel {
     pendingPreview = null;
     directoryIntent = 0;
     explicitIntent = 0;
+    resumeIntent = 0;
     intent = Logic.nextToken(intent);
   }
 
@@ -133,7 +196,36 @@ Panel {
   function stopPlayback() {
     clearIntent();
     directory.cancelRequest("click");
+    heldStation = null;
+    heldQueue = [];
+    previousQueue = null;
     player.stop();
+  }
+
+  function pausePlayback() {
+    if (!player.playing && !player.buffering) return;
+    heldQueue = player.queue;
+    heldStation = player.currentStation;
+    clearIntent();
+    player.stop();
+  }
+
+  function resumePlayback() {
+    if (player.playing || player.buffering) return;
+    if (heldStation) playStation(heldStation, heldQueue, true);
+    else if (directory.stations.length) playStation(directory.stations[0], directory.stations);
+  }
+
+  function resumeLastStation() {
+    if (!library) return;
+    clearIntent();
+    const token = intent;
+    resumeIntent = token;
+    library.whenLoaded(function () {
+      if (!root || !Logic.isCurrent(token, root.resumeIntent)) return;
+      root.resumeIntent = 0;
+      if (root.lastStation) root.playStation(root.lastStation, root.recents);
+    });
   }
 
   Timer {
@@ -143,7 +235,7 @@ Panel {
       const preview = root.pendingPreview;
       root.pendingPreview = null;
       if (!preview || !Logic.shouldAutoplay(preview.token, root.intent, root.opened, true, root.hoverPlay)) return;
-      if (preview.station) player.play(preview.station, directory.stations, preview.token);
+      if (preview.station) root.startStation(preview.station, directory.stations, preview.token);
       else root.selectCountry(preview.iso, preview.name, true);
     }
   }
@@ -167,15 +259,66 @@ Panel {
     directory.selectCountry(iso, name, intent, hover);
   }
 
-  function playStation(station, queue) {
+  function startStation(station, queue, preview, continueHistory) {
+    if (!station || !Logic.streamUrl(station.url)) return;
+    if (!continueHistory) previousQueue = null;
+    if (library) library.ensureLoaded();
+    player.play(station, queue, preview);
+    heldStation = null;
+    heldQueue = [];
+  }
+
+  function playStation(station, queue, continueHistory) {
     clearIntent();
-    player.play(station, queue, 0);
+    startStation(station, queue, 0, continueHistory);
+  }
+
+  function toggleFavorite(station) { if (library) library.toggleFavorite(station); }
+  function searchStations(query) { directory.searchStations(query); }
+
+  function activateStation(station, queue) {
+    if (!station) return;
+    const lists = [searchResults, directory.stations, favorites, recents];
+    const source = queue || lists.find(list => list.includes(station))
+      || lists.find(list => list.some(item => item.uuid === station.uuid)) || [station];
+    playStation(station, source);
+  }
+
+  function playNext() {
+    if (nextStation) playStation(nextStation, playbackQueue);
+    else playRandom();
+  }
+
+  function playPrevious() {
+    if (!library) return;
+    const token = intent;
+    library.whenLoaded(function () {
+      if (!root || token !== root.intent || !root.previousStation) return;
+      if (!root.previousQueue) root.previousQueue = root.recents;
+      root.playStation(root.previousStation, root.previousQueue, true);
+    });
+  }
+
+  function playRandom() {
+    const choices = randomChoices;
+    if (choices.length) playStation(choices[Math.floor(Math.random() * choices.length)], choices);
+  }
+
+  function retryPlayback() {
+    if (player.currentStation) playStation(player.currentStation, player.queue, true);
   }
 
   function togglePlayback(useFirstStation) {
     if (canStop) stopPlayback();
-    else if (player.currentStation) playStation(player.currentStation, player.queue);
-    else if (useFirstStation && directory.stations.length) playStation(directory.stations[0], directory.stations);
+    else if (heldStation) resumePlayback();
+    else if (player.currentStation) retryPlayback();
+    else if (useFirstStation) resumePlayback();
+  }
+
+  function barPlayback() {
+    if (canStop) stopPlayback();
+    else if (heldStation) resumePlayback();
+    else resumeLastStation();
   }
 
   visible: true
@@ -199,7 +342,7 @@ Panel {
         nowPlaying: player.currentStation ? player.currentStation.name : "",
         countries: directory.countries.length,
         stations: directory.stations.length,
-        pending: root.pendingPreview !== null || root.directoryIntent !== 0
+        pending: root.pendingPreview !== null || root.directoryIntent !== 0 || root.resumeIntent !== 0
       });
     }
   }
@@ -208,17 +351,23 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: ""
+    text: "\uf0ac"
     active: player.playing
     tooltipText: root.barTooltip
     slotSize: Style.bar.statusSlot
     onPressed: function (b) {
-      if (b === Qt.RightButton) root.togglePlayback(false);
+      if (b === Qt.RightButton) root.barPlayback();
       else if (b === Qt.MiddleButton) root.openGarden();
       else root.toggle();
     }
   }
 
+  // TODO(glue): Bind favorites, favoriteIds, recents, searchResults, searching,
+  // searchError, canNext, canPrevious, playbackFailed and nowTitle after T-019.
+  // Wire favoriteToggled -> toggleFavorite, searchRequested -> searchStations,
+  // previousRequested -> playPrevious and randomRequested -> playRandom.
+  // Replace onStationClicked with stationActivated -> activateStation(station, panel.stationRows).
+  // Next and Retry already share the same actions with the existing panel.
   RadioPanel {
     id: panel
     anchorItem: button
@@ -245,7 +394,7 @@ Panel {
     countryError: directory.countryError ? strings.t(directory.countryError) : ""
     stationError: directory.stationError ? strings.t(directory.stationError) : ""
     playbackError: player.errorKey ? strings.t(player.errorKey) : ""
-    hasNextStation: player.nextStation !== null
+    hasNextStation: root.canNext
 
     onCloseRequested: root.close()
     onSwitchPanelRequested: function (direction) { root.switchPanel(direction); }
@@ -259,8 +408,8 @@ Panel {
     onStationHovered: function (key, station) { root.preview(key, { station: station }); }
     onHoverExited: function (key) { root.cancelHover(key); }
     onStationClicked: function (station) { root.playStation(station, directory.stations); }
-    onRetryRequested: root.playStation(player.currentStation, player.queue)
-    onNextRequested: root.playStation(player.nextStation, player.queue)
+    onRetryRequested: root.retryPlayback()
+    onNextRequested: root.playNext()
     onPlayToggleRequested: function (useFirstStation) { root.togglePlayback(useFirstStation); }
     onMuteToggled: player.muted = !player.muted
     onVolumeMoved: function (v) {

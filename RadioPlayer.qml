@@ -26,6 +26,8 @@ Item {
 
   readonly property string playingIso: (playing || buffering) && currentStation ? currentStation.countrycode : ""
   readonly property var nextStation: Logic.nextStation(queue, currentStation)
+  readonly property bool playbackFailed: errorKey !== "" && previewIntent === 0
+  readonly property string nowTitle: playing && session ? session.trackTitle : ""
   signal streamStarted(var station)
 
   Timer {
@@ -50,6 +52,8 @@ Item {
       id: attempt
 
       property bool failing: false
+      readonly property string trackTitle: Logic.trackTitle(media.metaData.stringValue(MediaMetaData.Title),
+        root.currentStation ? root.currentStation.name : "")
       readonly property var sink: Pipewire.defaultAudioSink
       readonly property var audioDevice: {
         const outputs = devices.audioOutputs;
@@ -148,7 +152,7 @@ Item {
   function play(station, stations, preview) {
     const url = station && Logic.streamUrl(station.url);
     if (!url) return;
-    if (url === currentUrl && session && !session.failing) {
+    if (url === currentUrl && currentStation && currentStation.uuid === station.uuid && session && !session.failing) {
       if (!preview) {
         currentStation = station;
         queue = stations.slice();

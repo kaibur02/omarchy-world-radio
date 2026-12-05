@@ -233,6 +233,23 @@ function nextStation(queue, station) {
   return index >= 0 && index + 1 < queue.length ? queue[index + 1] : null;
 }
 
+function previousStation(history, station) {
+  const index = history.findIndex(function (item) { return station && item.uuid === station.uuid; });
+  return station ? history[index + 1] || null : null;
+}
+
+function trackTitle(value, stationName) {
+  const title = boundedString(value, 240);
+  if (!stationName) return title;
+  const name = stationName.toLowerCase();
+  const lower = title.toLowerCase();
+  if (lower === name) return "";
+  for (const separator of [" - ", " – ", " — ", ": "]) {
+    if (lower.startsWith(name + separator)) return title.slice(stationName.length + separator.length).trim();
+  }
+  return title;
+}
+
 // Older shell tooltips can interpret markup supplied by a station.
 function safeTooltip(text) {
   return text.replace(/</g, "‹").replace(/>/g, "›");

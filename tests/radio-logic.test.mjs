@@ -6,9 +6,9 @@ const source = readFileSync(new URL('../RadioLogic.js', import.meta.url), 'utf8'
     .replace(/^\.pragma library\r?\n/, '');
 const exports = [
     'DAY_MS', 'CACHE_BYTES', 'MAX_COUNTRIES', 'claimDiscovery', 'countryList',
-    'isCurrent', 'isFresh', 'mirrorList', 'mirrorOrder', 'nextStation', 'nextToken',
+    'isCurrent', 'isFresh', 'mirrorList', 'mirrorOrder', 'nextStation', 'nextToken', 'previousStation',
     'parseJson', 'readCountryCache', 'readMirrorCache', 'restoreDiscovery',
-    'safeTooltip', 'shouldAutoplay', 'stationId', 'streamUrl',
+    'safeTooltip', 'shouldAutoplay', 'stationId', 'streamUrl', 'trackTitle',
 ];
 const logic = await import(`data:text/javascript;base64,${Buffer.from(
     `${source}\nexport { ${exports.join(', ')} };`,
@@ -112,4 +112,20 @@ test('Next uses the order captured when tuning and stops at the end of the list'
     assert.equal(logic.nextStation(queue, { uuid: 'a' }), queue[1]);
     assert.equal(logic.nextStation(queue, { uuid: 'c' }), null);
     assert.equal(logic.nextStation(queue, { uuid: 'unknown' }), null);
+});
+
+test('Previous walks older stations from a captured recent history', () => {
+    const history = [{ uuid: 'a' }, { uuid: 'b' }, { uuid: 'c' }];
+    assert.equal(logic.previousStation(history, history[0]), history[1]);
+    assert.equal(logic.previousStation(history, history[1]), history[2]);
+    assert.equal(logic.previousStation(history, history[2]), null);
+    assert.equal(logic.previousStation(history, { uuid: 'tuning' }), history[0]);
+    assert.equal(logic.previousStation(history, null), null);
+});
+
+test('ICY title is bounded, plain, and drops duplicate station branding', () => {
+    assert.equal(logic.trackTitle(' World FM — <Artist> - Track ', 'World FM'), '<Artist> - Track');
+    assert.equal(logic.trackTitle('World FM', 'World FM'), '');
+    assert.equal(logic.trackTitle('Broken\nTitle', 'World FM'), '');
+    assert.equal(logic.trackTitle('a'.repeat(300), '').length, 240);
 });
