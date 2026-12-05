@@ -3,7 +3,7 @@
 All notable changes to World Radio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.1.0]
+## [1.1.0] - 2026-12-05
 
 ### Fixed
 - The popup opens again on current Omarchy (4.6, Qt 6.12). Theme colors were
