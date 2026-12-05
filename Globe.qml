@@ -97,7 +97,7 @@ Item {
       projected.point = point;
       const count = Number(point.count);
       projected.radius = isStation ? 1.8 + 0.9 * projected.z
-        : Math.min(4.0, 1.8 + Math.log10(1 + (Number.isFinite(count) ? Math.max(0, count) : 0)) * 0.85);
+        : Math.min(4.8, 2.0 + Math.log10(1 + (Number.isFinite(count) ? Math.max(0, count) : 0)) * 1.1);
       markers.push(projected);
       if (markers.length === limit) break;
     }

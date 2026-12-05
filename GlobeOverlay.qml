@@ -49,8 +49,8 @@ Canvas {
     const selected = selectedIso !== "" && marker.point.iso === selectedIso;
     const playing = playingIso !== "" && marker.point.iso === playingIso;
     let size = base;
-    const opacity = light ? (zoom >= 1.8 ? 0.30 : 0.22 + 0.36 * marker.z)
-      : (zoom >= 1.8 ? 0.38 : 0.32 + 0.48 * marker.z);
+    const opacity = light ? (zoom >= 1.8 ? 0.30 : 0.30 + 0.28 * marker.z)
+      : (zoom >= 1.8 ? 0.38 : 0.40 + 0.40 * marker.z);
     let fill = Commons.Util.alpha(foreground, opacity);
 
     if (selected) {
