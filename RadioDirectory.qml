@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import "Model.js" as Model
 import "RadioLogic.js" as Logic
@@ -22,12 +23,15 @@ QtObject {
   property bool cacheRead: false
   property int generation: 0
   property var requests: ({})
-  property var pendingWrites: ({})
+  property bool cacheStarted: false
+  property int cacheReadsRemaining: 2
+  property bool refreshAfterCache: false
+  property bool forceAfterCache: false
 
-  // Omarchy's recursive plugin watcher ignores __pycache__. The cache still
-  // lives inside the plugin, so an ordinary plugin removal cleans it up.
-  readonly property string cachePath: decodeURIComponent(
-    String(Qt.resolvedUrl("__pycache__/.cache")).replace(/^file:\/\//, ""))
+  readonly property string stateDir: {
+    const home = Quickshell.env("HOME");
+    return home && home.startsWith("/") ? home + "/.local/state/omarchy/world-radio" : "";
+  }
   readonly property string discoveryUrl: "https://all.api.radio-browser.info/json/servers"
 
   signal stationsReady(string iso, var list, int intent, bool preview)
@@ -104,50 +108,70 @@ QtObject {
     tryNext();
   }
 
-  function readCacheFile(job, name, finished) {
-    runCommand("cache", job, ["timeout", "2", "head", "-c", String(Logic.CACHE_BYTES + 1),
-      "--", cachePath + "/" + name], finished);
+  property FileView countryCacheFile: FileView {
+    id: countryFile
+    path: root.cacheStarted ? root.stateDir + "/countries.json" : ""
+    atomicWrites: true
+    printErrors: false
+    onLoaded: root.loadCountryCache(root.cacheText(countryFile))
+    onLoadFailed: root.loadCountryCache("")
   }
 
-  function saveCacheFile(name, value) {
+  property FileView mirrorCacheFile: FileView {
+    id: mirrorFile
+    path: root.cacheStarted ? root.stateDir + "/mirrors.json" : ""
+    atomicWrites: true
+    printErrors: false
+    onLoaded: root.loadMirrorCache(root.cacheText(mirrorFile))
+    onLoadFailed: root.loadMirrorCache("")
+  }
+
+  function cacheText(file) {
+    return file.data().byteLength <= Logic.CACHE_BYTES ? file.text() : "";
+  }
+
+  function loadCountryCache(text) {
+    const cache = Logic.readCountryCache(text, Date.now());
+    if (cache) {
+      countries = cache.countries;
+      countriesSavedAt = cache.savedAt;
+    }
+    cacheFileLoaded();
+  }
+
+  function loadMirrorCache(text) {
+    Logic.restoreDiscovery(Logic.readMirrorCache(text, Date.now()));
+    cacheFileLoaded();
+  }
+
+  function cacheFileLoaded() {
+    if (--cacheReadsRemaining !== 0) return;
+    // Let FileView finish its load callback before refresh can write mirrors.
+    Qt.callLater(finishCacheRead);
+  }
+
+  function finishCacheRead() {
+    cacheRead = true;
+    if (!refreshAfterCache) return;
+    const force = forceAfterCache;
+    refreshAfterCache = false;
+    forceAfterCache = false;
+    refresh(force);
+  }
+
+  function saveCacheFile(file, value) {
+    if (!file.path) return;
     const data = JSON.stringify(value);
-    if (Logic.utf8Size(data) > Logic.CACHE_BYTES) return;
-    const key = "write:" + name;
-    if (requests[key]) { pendingWrites[name] = value; return; }
-    const job = beginRequest(key);
-    // Pass data as an argument to a fixed script, and replace the cache
-    // atomically so simultaneous widget instances never read a partial file.
-    runCommand(key, job, ["sh", "-c",
-      'set -eu; umask 077; mkdir -p -- "$1"; tmp=$(mktemp -- "$1/.tmp.XXXXXXXX")\n'
-      + 'trap \'rm -f -- "$tmp"\' EXIT; printf "%s" "$3" > "$tmp"; mv -fT -- "$tmp" "$1/$2"',
-      "radio-cache", cachePath, name, data], function () {
-      delete requests[key];
-      if (!(name in pendingWrites)) return;
-      const pending = pendingWrites[name];
-      delete pendingWrites[name];
-      saveCacheFile(name, pending);
-    });
+    if (Logic.utf8Size(data) <= Logic.CACHE_BYTES) file.setText(data);
   }
 
   function ensureData(force) {
     // A preview can supply its own sample directory.
     if (!force && !cacheRead && countries.length > 0 && countriesSavedAt === 0) return;
-    if (cacheRead) { refresh(force); return; }
-    if (requests.cache) return;
-    const job = beginRequest("cache");
-    readCacheFile(job, "countries.json", function (text) {
-      const cache = Logic.readCountryCache(text, Date.now());
-      if (cache) {
-        countries = cache.countries;
-        countriesSavedAt = cache.savedAt;
-      }
-      readCacheFile(job, "mirrors.json", function (mirrorText) {
-        delete requests.cache;
-        cacheRead = true;
-        Logic.restoreDiscovery(Logic.readMirrorCache(mirrorText, Date.now()));
-        refresh(force);
-      });
-    });
+    if (cacheRead || !stateDir) { refresh(force); return; }
+    refreshAfterCache = true;
+    forceAfterCache = forceAfterCache || force;
+    cacheStarted = true;
   }
 
   function refresh(force) {
@@ -159,13 +183,13 @@ QtObject {
   function refreshMirrors() {
     const now = Date.now();
     if (!Logic.claimDiscovery(now)) return;
-    saveCacheFile("mirrors.json", { attemptedAt: now, mirrors: Logic.discoveredMirrors });
+    saveCacheFile(mirrorFile, { attemptedAt: now, mirrors: Logic.discoveredMirrors });
     const job = beginRequest("discovery");
     requestJson("discovery", job, discoveryUrl, 16 * 1024, function (payload) {
       delete requests.discovery;
       const mirrors = Logic.mirrorList(payload, true) || [];
       Logic.discoveredMirrors = mirrors;
-      saveCacheFile("mirrors.json", { attemptedAt: now, mirrors: mirrors });
+      saveCacheFile(mirrorFile, { attemptedAt: now, mirrors: mirrors });
     });
   }
 
@@ -179,7 +203,7 @@ QtObject {
         if (!list) { countryError = "directory.countriesError"; return; }
         countriesSavedAt = Date.now();
         countries = list;
-        saveCacheFile("countries.json", { savedAt: countriesSavedAt, countries: list });
+        saveCacheFile(countryFile, { savedAt: countriesSavedAt, countries: list });
         if (!selectedIso) loadSelection();
       });
   }
@@ -237,7 +261,8 @@ QtObject {
   }
 
   function cancelBrowse() {
-    cancelRequest("cache");
+    refreshAfterCache = false;
+    forceAfterCache = false;
     cancelRequest("discovery");
     cancelRequest("countries");
     cancelRequest("stations");
