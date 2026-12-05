@@ -1,5 +1,5 @@
 import QtQuick
-import qs.Commons
+import qs.Commons as Commons
 import "Model.js" as Model
 
 // Spinning orthographic globe rendered on a Canvas.
@@ -26,12 +26,12 @@ Item {
 
   // Theme-reactive repaint triggers: any theme swap reassigns these
   // singletons, which nudges the canvas. (Canvas has no automatic
-  // binding to Color.*, so we bridge it explicitly.)
-  readonly property color _fg: Color.foreground
-  readonly property color _bg: Color.background
-  readonly property color _accent: Color.accent
-  readonly property color _popBg: Color.popups.background
-  readonly property color _popBorder: Color.popups.border
+  // binding to Commons.Color.*, so we bridge it explicitly.)
+  readonly property color _fg: Commons.Color.foreground
+  readonly property color _bg: Commons.Color.background
+  readonly property color _accent: Commons.Color.accent
+  readonly property color _popBg: Commons.Color.popups.background
+  readonly property color _popBorder: Commons.Color.popups.border
   on_FgChanged: canvas.requestPaint()
   on_BgChanged: canvas.requestPaint()
   on_AccentChanged: canvas.requestPaint()

@@ -5,6 +5,7 @@ import Quickshell.Io
 import Quickshell.Services.Pipewire
 import QtMultimedia
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -47,7 +48,7 @@ Panel {
   property var pendingStation: null
   property bool _persistGuard: false
 
-  readonly property color fg: bar ? bar.foreground : Color.foreground
+  readonly property color fg: bar ? bar.foreground : Commons.Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property var globePoints: {
     var out = [];
@@ -543,7 +544,7 @@ Panel {
             iconComponent: Component {
               Text {
                 text: ""
-                color: root.playing ? Color.accent : root.fg
+                color: root.playing ? Commons.Color.accent : root.fg
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.displayLarge
                 verticalAlignment: Text.AlignVCenter
@@ -626,7 +627,7 @@ Panel {
               radius: Style.cornerRadius
               color: Util.alpha(root.fg, 0.045)
               border.width: 1
-              border.color: Util.alpha(Color.popups.border, 0.8)
+              border.color: Util.alpha(Commons.Color.popups.border, 0.8)
               Behavior on color { ColorAnimation { duration: 240 } }
 
               Globe {
@@ -685,7 +686,7 @@ Panel {
                   horizontalAlignment: Text.AlignHCenter
                   wrapMode: Text.WordWrap
                   text: root.errorText
-                  color: Color.urgent
+                  color: Commons.Color.urgent
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.bodySmall
                 }
@@ -712,8 +713,8 @@ Panel {
                         height: Style.space(30)
                         radius: Style.cornerRadius
                         color: modelData.iso === root.selectedIso
-                          ? Style.selectedFillFor(root.fg, Color.accent)
-                          : (rowHover.containsMouse ? Style.hoverFillFor(root.fg, Color.accent) : "transparent")
+                          ? Style.selectedFillFor(root.fg, Commons.Color.accent)
+                          : (rowHover.containsMouse ? Style.hoverFillFor(root.fg, Commons.Color.accent) : "transparent")
                         Behavior on color { ColorAnimation { duration: 120 } }
 
                         Row {
@@ -726,7 +727,7 @@ Panel {
                           Rectangle {
                             width: 8; height: 8; radius: 4
                             anchors.verticalCenter: parent.verticalCenter
-                            color: modelData.iso === root.playingIso ? Color.accent
+                            color: modelData.iso === root.playingIso ? Commons.Color.accent
                               : (modelData.iso === root.selectedIso ? root.fg : Util.alpha(root.fg, 0.35))
                             Behavior on color { ColorAnimation { duration: 200 } }
                           }
@@ -818,8 +819,8 @@ Panel {
                         height: Style.space(40)
                         radius: Style.cornerRadius
                         color: (root.currentStation && modelData.uuid === root.currentStation.uuid)
-                          ? Style.selectedFillFor(root.fg, Color.accent)
-                          : (stHover.containsMouse ? Style.hoverFillFor(root.fg, Color.accent) : "transparent")
+                          ? Style.selectedFillFor(root.fg, Commons.Color.accent)
+                          : (stHover.containsMouse ? Style.hoverFillFor(root.fg, Commons.Color.accent) : "transparent")
                         Behavior on color { ColorAnimation { duration: 120 } }
 
                         Row {
@@ -832,7 +833,7 @@ Panel {
                           Text {
                             text: (root.currentStation && modelData.uuid === root.currentStation.uuid && root.playing) ? "▶" : "♫"
                             width: Style.space(16)
-                            color: (root.currentStation && modelData.uuid === root.currentStation.uuid) ? Color.accent : Util.alpha(root.fg, 0.55)
+                            color: (root.currentStation && modelData.uuid === root.currentStation.uuid) ? Commons.Color.accent : Util.alpha(root.fg, 0.55)
                             font.family: root.fontFamily
                             font.pixelSize: Style.font.body
                             Behavior on color { ColorAnimation { duration: 200 } }
@@ -914,7 +915,7 @@ Panel {
                 textFormat: Text.PlainText
                 width: parent.width
                 text: root.errorText !== "" ? root.errorText : root.statusText
-                color: root.errorText !== "" ? Color.urgent : Util.alpha(root.fg, 0.6)
+                color: root.errorText !== "" ? Commons.Color.urgent : Util.alpha(root.fg, 0.6)
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
                 elide: Text.ElideRight
