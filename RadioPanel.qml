@@ -4,10 +4,12 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
+import "PanelGlyphs.js" as Glyph
 
-// The popup: header, search, globe, country and station lists, now-playing
-// footer. Pure view: state comes in through properties, every user action goes
-// out as a signal. It never plays, fetches or persists anything itself.
+// The popup: full-height globe on the left, a tabbed rail (search, Stations,
+// Countries, Favorites, Recent) and the player footer on the right. Pure view:
+// state comes in through properties, every user action goes out as a signal.
+// It never plays, fetches or persists anything itself.
 KeyboardPanel {
   id: root
 
@@ -34,6 +36,20 @@ KeyboardPanel {
   property string stationError: ""
   property string playbackError: ""
   property bool hasNextStation: false
+  // ---- in: library, search and media (panel contract v2; all default safe) ----
+  property var favorites: []
+  property var favoriteIds: ({})
+  property var recents: []
+  property var searchResults: []
+  property bool searching: false
+  property string searchError: ""
+  property bool canNext: false
+  property bool canPrevious: false
+  property bool playbackFailed: false
+  property string nowTitle: ""
+  // ---- in: globe options (not part of the contract; forwarded to the globe) ----
+  property bool autoSpin: false
+  property bool showTerminator: false
 
   // ---- out ----
   signal closeRequested()
@@ -44,6 +60,8 @@ KeyboardPanel {
   signal countrySelected(string iso, string name)
   signal stationHovered(string key, var station)
   signal hoverExited(string key)
+  // Kept for the existing wiring: a click on a station of the selected
+  // country. The glue should move to stationActivated, which covers every tab.
   signal stationClicked(var station)
   // useFirstStation: also start the first listed station when nothing is current.
   signal playToggleRequested(bool useFirstStation)
@@ -52,19 +70,30 @@ KeyboardPanel {
   signal muteToggled()
   signal volumeMoved(real value)
   signal volumeReleased(real value)
+  // The old footer link. The panel no longer shows it; the signal stays so
+  // existing handlers keep loading.
   signal gardenRequested()
+  signal favoriteToggled(var station)
+  signal searchRequested(string query)
+  signal previousRequested()
+  signal randomRequested()
+  signal stationActivated(var station)
 
   property Commons.Translations translations: Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
-  property PointerMoveGate countryMotion: PointerMoveGate { referenceItem: countryList }
-  property PointerMoveGate stationMotion: PointerMoveGate { referenceItem: stationList }
-  onFilteredCountriesChanged: if (countryMotion) countryMotion.reset();
-  onStationsChanged: if (stationMotion) stationMotion.reset();
 
   // ---- view state ----
   property string searchText: ""
+  property int tabIndex: 0
+  property int cursorIndex: -1
+  property bool keyboardCursor: false
+  property bool helpOpen: false
+  property string requestedQuery: ""
+  property real pendingVolume: -1
+  property bool enterPressed: false
 
-  readonly property color fg: bar ? bar.foreground : Commons.Color.foreground
-  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  readonly property color fg: Commons.Color.popups.text
+  readonly property string trimmedSearch: searchText.trim()
+  readonly property bool searchActive: tabIndex === 0 && trimmedSearch.length >= 2
   readonly property var globePoints: {
     var out = [];
     for (var i = 0; i < countries.length; i++) {
@@ -74,6 +103,24 @@ KeyboardPanel {
       // Keep the raw API name for station fetches (the API matches exact
       // names like "The United States Of America"); `display` is for paint.
       out.push({ iso: c.iso, name: c.name, display: Model.prettyCountry(c.name), lat: ll[0], lon: ll[1], count: c.count });
+    }
+    return out;
+  }
+  readonly property var displayByIso: {
+    var out = ({});
+    for (var i = 0; i < globePoints.length; i++) out[globePoints[i].iso] = globePoints[i].display;
+    return out;
+  }
+  // Station dots for the zoomed globe: the selected country's stations that
+  // carry coordinates (geo_lat / geo_long).
+  readonly property var stationDots: {
+    var out = [];
+    for (var i = 0; i < stations.length && out.length < 400; i++) {
+      var s = stations[i];
+      if (!s) continue;
+      var lat = Number(s.geo_lat), lon = Number(s.geo_long);
+      if (!isFinite(lat) || !isFinite(lon) || (lat === 0 && lon === 0)) continue;
+      out.push({ uuid: s.uuid, name: s.name, lat: lat, lon: lon, count: 1 });
     }
     return out;
   }
@@ -88,499 +135,510 @@ KeyboardPanel {
     }
     return out;
   }
+  readonly property var favoriteRows: filterStations(favorites, trimmedSearch)
+  readonly property var recentRows: filterStations(recents, trimmedSearch)
+  readonly property var stationRows: tabIndex === 2 ? favoriteRows
+    : tabIndex === 3 ? recentRows
+    : searchActive ? searchResults : stations
+  readonly property int rowCount: tabIndex === 1 ? filteredCountries.length : stationRows.length
+  readonly property bool failed: playbackFailed || playbackError !== ""
+  readonly property bool nextAvailable: canNext || hasNextStation
+  readonly property bool currentFavorite: !!currentStation && !!favoriteIds[currentStation.uuid]
 
-  focusTarget: keyCatcher
-  contentWidth: root.fittedContentWidth(Style.space(920))
-  contentHeight: root.fittedContentHeight(sheet.implicitHeight, Style.space(700))
+  function filterStations(list, query) {
+    var rows = Array.isArray(list) ? list : [];
+    var q = String(query || "").toLowerCase();
+    if (q === "") return rows;
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var s = rows[i];
+      if (!s) continue;
+      var tags = Array.isArray(s.tags) ? s.tags.join(" ") : String(s.tags || "");
+      var hay = (String(s.name || "") + " " + String(s.country || "") + " " + String(s.state || "")
+        + " " + String(s.countrycode || "") + " " + tags).toLowerCase();
+      if (hay.indexOf(q) >= 0) out.push(s);
+    }
+    return out;
+  }
+
+  // ---- search ----
+  onSearchTextChanged: { cursorIndex = -1; syncSearch(); }
+  onTabIndexChanged: syncSearch()
+  onStationsChanged: cursorIndex = -1
+  onSearchResultsChanged: cursorIndex = -1
+
+  function syncSearch() {
+    var q = searchActive ? trimmedSearch : "";
+    if (q === requestedQuery) { searchTimer.stop(); return; }
+    if (q === "") {
+      searchTimer.stop();
+      requestedQuery = "";
+      searchRequested("");
+    } else {
+      searchTimer.restart();
+    }
+  }
+
+  // ---- actions ----
+  function focusKeys() { Qt.callLater(function () { if (keys) keys.forceActiveFocus(); }); }
+  function setTab(index) {
+    var next = Math.max(0, Math.min(3, index));
+    if (next === tabIndex) return;
+    tabIndex = next;
+    cursorIndex = -1;
+    keyboardCursor = false;
+  }
+  function stepTab(delta) { setTab((tabIndex + delta + 4) % 4); }
+  function chooseCountry(iso, name) {
+    searchText = "";
+    setTab(0);
+    cursorIndex = -1;
+    globeCard.flyToIso(iso);
+    root.countrySelected(iso, name);
+    focusKeys();
+  }
+  function activateStation(station) {
+    if (!station) return;
+    root.stationActivated(station);
+    if (tabIndex === 0 && !searchActive) root.stationClicked(station);
+  }
+  function moveCursor(delta) {
+    if (rowCount === 0) return;
+    keyboardCursor = true;
+    cursorIndex = cursorIndex < 0 ? (delta > 0 ? 0 : rowCount - 1)
+      : Math.max(0, Math.min(rowCount - 1, cursorIndex + delta));
+  }
+  function cursorStation() {
+    if (tabIndex === 1) return null;
+    var i = keyboardCursor && cursorIndex >= 0 ? cursorIndex : -1;
+    return i >= 0 && i < stationRows.length ? stationRows[i] : null;
+  }
+  function activateCursor() {
+    var i = cursorIndex >= 0 ? cursorIndex : 0;
+    if (tabIndex === 1) {
+      if (i < filteredCountries.length) chooseCountry(filteredCountries[i].iso, filteredCountries[i].name);
+    } else if (i < stationRows.length) {
+      activateStation(stationRows[i]);
+    }
+  }
+  function toggleFavoriteAtCursor() {
+    var s = cursorStation() || currentStation;
+    if (s) root.favoriteToggled(s);
+  }
+  function stepVolume(delta) {
+    var base = pendingVolume >= 0 ? pendingVolume : volume;
+    var next = Math.round(Math.max(0, Math.min(1, base + delta)) * 100) / 100;
+    pendingVolume = next;
+    root.volumeMoved(next);
+    volumeCommit.restart();
+  }
+  function handleEscape() {
+    if (helpOpen) helpOpen = false;
+    else if (searchText !== "") searchText = "";
+    else root.closeRequested();
+  }
+  function recenterGlobe() {
+    var iso = playingIso || selectedIso;
+    var s = currentStation;
+    if (playing && s && isFinite(Number(s.geo_lat)) && isFinite(Number(s.geo_long))
+        && !(Number(s.geo_lat) === 0 && Number(s.geo_long) === 0)) {
+      globeCard.recenter(Number(s.geo_lat), Number(s.geo_long));
+    } else if (iso) {
+      var ll = Model.coordFor(iso);
+      globeCard.recenter(ll[0], ll[1]);
+    } else {
+      globeCard.recenter(NaN, NaN);
+    }
+  }
+  onOpenChanged: if (!open) {
+    searchText = "";
+    helpOpen = false;
+    keyboardCursor = false;
+    cursorIndex = -1;
+  }
+
+  // Follow a tune that did not come from the globe under the pointer (Random,
+  // media keys, the rail).
+  onPlayingIsoChanged: if (open && playingIso !== "" && globeCard.hoveredIso === "") globeCard.flyToIso(playingIso)
+
+  // Timers are not Items, so they live under a plain holder.
+  Item {
+    visible: false
+    Timer {
+      id: searchTimer
+      interval: 250
+      onTriggered: {
+        var q = root.searchActive ? root.trimmedSearch : "";
+        if (q === root.requestedQuery) return;
+        root.requestedQuery = q;
+        root.searchRequested(q);
+      }
+    }
+
+    Timer {
+      id: volumeCommit
+      interval: 400
+      onTriggered: {
+        var v = root.pendingVolume;
+        root.pendingVolume = -1;
+        if (v >= 0) root.volumeReleased(v);
+      }
+    }
+  }
+
+  // ---- derived text ----
+  readonly property string placeLine: {
+    if (globeCard.hoveredIso !== "") return displayByIso[globeCard.hoveredIso] || globeCard.hoveredIso;
+    if (playing && currentStation) return Model.stationLabel(currentStation) || currentStation.name;
+    if (!countries.length) return strings.t("panel.loadingDial");
+    return strings.tn("panel.countryCount", countries.length).arg(Commons.I18n.formatNumber(countries.length));
+  }
+  readonly property var tabLabels: [
+    strings.t("tab.stations"), strings.t("tab.countries"), strings.t("tab.favorites"), strings.t("tab.recent")
+  ]
+  readonly property string listHeader: {
+    if (tabIndex !== 0) return "";
+    if (searchActive) {
+      var n = searchResults.length;
+      return strings.tn("panel.results", n).arg(Commons.I18n.formatNumber(n)) + " · “" + trimmedSearch + "”";
+    }
+    if (!selectedName) return "";
+    return (Model.prettyCountry(selectedName) + " · "
+      + strings.tn("panel.stationCount", stations.length).arg(Commons.I18n.formatNumber(stations.length))).toUpperCase();
+  }
+  readonly property string loadingText: tabIndex === 1 ? strings.t("directory.loading")
+    : searchActive ? strings.t("panel.searching")
+    : strings.t("directory.loadingStations").arg(Model.prettyCountry(selectedName))
+  readonly property bool railLoading: tabIndex === 1 ? loadingCountries && countries.length === 0
+    : tabIndex === 0 ? (searchActive ? searching : loadingStations) : false
+  readonly property string railError: tabIndex === 1 ? countryError
+    : tabIndex === 0 ? (searchActive ? searchError : stationError) : ""
+  readonly property string emptyTitle: {
+    if (tabIndex === 1) return strings.t("empty.countries");
+    if (tabIndex === 2) return trimmedSearch ? strings.t("empty.favoritesSearch") : strings.t("empty.favorites");
+    if (tabIndex === 3) return trimmedSearch ? strings.t("empty.recentSearch") : strings.t("empty.recent");
+    if (searchActive) return strings.t("empty.search").arg(trimmedSearch);
+    return selectedName ? strings.t("empty.stations") : strings.t("empty.pickCountry");
+  }
+  readonly property string emptyHint: {
+    if (tabIndex === 2) return trimmedSearch ? "" : strings.t("empty.favoritesHint");
+    if (tabIndex === 3) return trimmedSearch ? "" : strings.t("empty.recentHint");
+    if (tabIndex === 0 && searchActive) return strings.t("empty.searchHint");
+    if (tabIndex === 0 && !selectedName) return strings.t("empty.pickCountryHint");
+    return "";
+  }
+  readonly property var tips: ({
+    previous: strings.t("player.previous"), next: strings.t("player.next"), random: strings.t("player.random"),
+    play: strings.t("player.play"), stop: strings.t("player.stop"),
+    mute: strings.t("player.mute"), unmute: strings.t("player.unmute"),
+    favorite: strings.t("player.favorite"), unfavorite: strings.t("player.unfavorite"),
+    zoomIn: strings.t("globe.zoomIn"), zoomOut: strings.t("globe.zoomOut"), recenter: strings.t("globe.recenter")
+  })
+
+  // The globe column, for harnesses that need to frame the camera.
+  readonly property alias globeCard: globeCard
+
+  focusTarget: keys
+  contentWidth: root.fittedContentWidth(Style.space(980))
+  contentHeight: root.cappedContentHeight(Style.space(620))
 
   PanelKeyCatcher {
     id: keyCatcher
     anchors.fill: parent
-    onCloseRequested: root.closeRequested()
+    blocked: rail.searchField.activeFocus
+    onCloseRequested: root.handleEscape()
     onTabRequested: function (direction) { root.switchPanelRequested(direction); }
-    onTextKey: function (t) {
-      if (t === "/") { searchField.forceActiveFocus(); }
-      else if (t === " ") root.playToggleRequested(false);
+    onMoveRequested: function (dx, dy) { if (dy !== 0) { root.helpOpen = false; root.moveCursor(dy); } }
+    onReturnRequested: root.enterPressed = true
+    onActivateRequested: {
+      var enter = root.enterPressed;
+      root.enterPressed = false;
+      if (enter) root.activateCursor();
+      else root.playToggleRequested(true);
+    }
+    onTextKey: function (t, modifiers) {
+      if (modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return;
+      if (t === "/") { root.helpOpen = false; rail.focusSearch(); }
+      else if (t === "?") root.helpOpen = !root.helpOpen;
+      else if (t === "f" || t === "F") root.toggleFavoriteAtCursor();
+      else if (t === "r") root.randomRequested();
+      else if (t === "R") root.reloadRequested();
+      else if (t === "s" || t === "S") root.hoverPlayToggled();
+      else if (t === "m" || t === "M") root.muteToggled();
+      else if (t === "+" || t === "=") root.stepVolume(0.05);
+      else if (t === "-" || t === "_") root.stepVolume(-0.05);
+      else if (t === "[") root.stepTab(-1);
+      else if (t === "]") root.stepTab(1);
     }
 
-    Flickable {
-      id: sheetFlick
+    // Shortcuts the catcher has no signal for: Shift+arrows turn the globe,
+    // Ctrl+Left/Right change tab. Anything else falls through to the catcher.
+    Item {
+      id: keys
       anchors.fill: parent
-      contentWidth: width
-      contentHeight: sheet.implicitHeight
-      clip: true
-      boundsBehavior: Flickable.StopAtBounds
-      interactive: contentHeight > height
-
-      Column {
-        id: sheet
-        width: sheetFlick.width
-        spacing: Style.space(10)
-
-        // ---- Hero ----
-        PanelHero {
-          width: parent.width
-          title: strings.t("panel.title")
-          meta: {
-            const total = root.countries.length;
-            if (!total) return strings.t("panel.loadingDial");
-            const summary = root.playing || root.buffering ? root.statusText : strings.t("widget.hint");
-            return strings.tn("panel.summary", total).arg(Commons.I18n.formatNumber(total)).arg(summary);
-          }
-          foreground: root.fg
-          fontFamily: root.fontFamily
-          iconComponent: Component {
-            Text {
-              text: ""
-              color: root.playing ? Commons.Color.accent : root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.displayLarge
-              verticalAlignment: Text.AlignVCenter
-              Behavior on color { ColorAnimation { duration: Style.duration(240); easing.type: Easing.OutCubic } }
-            }
-          }
-          trailingControl: Component {
-            Row {
-              spacing: Style.space(8)
-              Button {
-                text: strings.t(root.hoverPlay ? "panel.hoverOn" : "panel.hoverOff")
-                fontSize: Style.font.caption
-                bordered: true
-                selected: root.hoverPlay
-                onClicked: root.hoverPlayToggled()
-              }
-              Button {
-                text: "↻"
-                fontSize: Style.font.body
-                bordered: true
-                tooltipText: strings.t("panel.reload")
-                onClicked: root.reloadRequested()
-              }
-              Button {
-                text: "✕"
-                fontSize: Style.font.body
-                bordered: true
-                tooltipText: strings.t("panel.close")
-                onClicked: root.closeRequested()
-              }
-            }
-          }
-        }
-
-        // ---- Search + counts ----
-        Row {
-          width: parent.width
-          spacing: Style.space(8)
-          TextField {
-            id: searchField
-            width: parent.width - countLabel.width - parent.spacing
-            placeholderText: root.countries.length
-              ? strings.tn("panel.searchCount", root.countries.length).arg(Commons.I18n.formatNumber(root.countries.length))
-              : strings.t("panel.search")
-            text: root.searchText
-            font.family: root.fontFamily
-            onTextChanged: root.searchText = text
-            onAccepted: {
-              if (filteredCountries.length > 0)
-                root.countrySelected(filteredCountries[0].iso, filteredCountries[0].name);
-            }
-          }
-          Text {
-            id: countLabel
-            anchors.verticalCenter: parent.verticalCenter
-            text: strings.t("panel.found").arg(Commons.I18n.formatNumber(root.filteredCountries.length))
-            color: Util.alpha(root.fg, 0.6)
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-          }
-        }
-
-        // ---- Main: globe + lists ----
-        Row {
-          width: parent.width
-          spacing: Style.space(12)
-
-          // Globe card.
-          Rectangle {
-            width: Math.min(Style.space(430), parent.width * 0.47)
-            height: Style.space(430)
-            radius: Style.cornerRadius
-            color: Util.alpha(root.fg, 0.045)
-            border.width: 1
-            border.color: Util.alpha(Commons.Color.popups.border, 0.8)
-            Behavior on color { ColorAnimation { duration: Style.duration(240); easing.type: Easing.OutCubic } }
-
-            Globe {
-              id: globe
-              visible: root.open
-              anchors.fill: parent
-              anchors.margins: Style.space(6)
-              points: root.globePoints
-              selectedIso: root.selectedIso
-              playingIso: root.playingIso
-              property string previewKey: ""
-              onHoveredIsoChanged: {
-                if (previewKey) root.hoverExited(previewKey);
-                previewKey = hoveredIso ? "globe:" + hoveredIso : "";
-              }
-              onPointHovered: function (p) { root.countryHovered(previewKey, p.iso, p.name); }
-              onPointSelected: function (p) { root.countrySelected(p.iso, p.name); }
-              TapHandler {
-                gesturePolicy: TapHandler.DragThreshold
-                onPressedChanged: if (pressed && globe.previewKey) root.hoverExited(globe.previewKey);
-              }
-            }
-          }
-
-          // Right column: countries over stations.
-          Column {
-            width: parent.width - Style.space(430) - Style.space(12) > 200
-              ? parent.width - Math.min(Style.space(430), parent.width * 0.47) - Style.space(12)
-              : 200
-            spacing: Style.space(8)
-
-            PanelSectionHeader {
-              text: strings.t("panel.countries")
-              foreground: root.fg
-              fontFamily: root.fontFamily
-            }
-            Rectangle {
-              width: parent.width
-              height: Style.space(168)
-              radius: Style.cornerRadius
-              color: Util.alpha(root.fg, 0.045)
-              border.width: 1
-              border.color: Util.alpha(root.fg, 0.14)
-              clip: true
-
-              Text {
-                visible: root.countries.length === 0 && !root.loadingCountries && root.countryError === ""
-                anchors.centerIn: parent
-                text: "…"
-                color: Util.alpha(root.fg, 0.5)
-                font.family: root.fontFamily
-              }
-              Text {
-                visible: root.loadingCountries && root.countries.length === 0
-                anchors.centerIn: parent
-                text: strings.t("directory.loading")
-                color: Util.alpha(root.fg, 0.6)
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-                font.italic: true
-              }
-              Text {
-                visible: root.countryError !== "" && root.countries.length === 0
-                anchors.centerIn: parent
-                width: parent.width - Style.space(24)
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                text: root.countryError
-                color: Commons.Color.urgent
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-              }
-
-              Flickable {
-                anchors.fill: parent
-                anchors.margins: Style.space(4)
-                contentWidth: width
-                id: countryList
-                onMovementStarted: root.hoverExited("")
-                contentHeight: countryCol.implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                interactive: contentHeight > height
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                Column {
-                  id: countryCol
-                  width: parent.width
-                  Repeater {
-                    model: root.filteredCountries.slice(0, 200)
-                    Rectangle {
-                      required property var modelData
-                      required property int index
-                      width: countryCol.width
-                      height: Style.space(30)
-                      radius: Style.cornerRadius
-                      color: modelData.iso === root.selectedIso
-                        ? Style.selectedFillFor(root.fg, Commons.Color.accent)
-                        : (rowHover.containsMouse ? Style.hoverFillFor(root.fg, Commons.Color.accent) : "transparent")
-                      Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-
-                      Row {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: Style.space(10)
-                        anchors.rightMargin: Style.space(10)
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: Style.space(8)
-                        Rectangle {
-                          width: 8; height: 8; radius: 4
-                          anchors.verticalCenter: parent.verticalCenter
-                          color: modelData.iso === root.playingIso ? Commons.Color.accent
-                            : (modelData.iso === root.selectedIso ? root.fg : Util.alpha(root.fg, 0.35))
-                          Behavior on color { ColorAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
-                        }
-                        Text {
-                          textFormat: Text.PlainText
-                          width: parent.width - 8 - countText.width - 24
-                          text: Model.prettyCountry(modelData.name)
-                          color: root.fg
-                          font.family: root.fontFamily
-                          font.pixelSize: Style.font.body
-                          elide: Text.ElideRight
-                        }
-                        Text {
-                          id: countText
-                          text: Commons.I18n.formatNumber(modelData.count)
-                          color: Util.alpha(root.fg, 0.55)
-                          font.family: root.fontFamily
-                          font.pixelSize: Style.font.caption
-                        }
-                      }
-                      MouseArea {
-                        id: rowHover
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        readonly property string hoverKey: "country:" + modelData.iso
-                        property bool hoverReported: false
-                        onPositionChanged: function (mouse) {
-                          if (pressed || countryList.moving || !countryMotion.moved(rowHover, mouse) || hoverReported) return;
-                          hoverReported = true;
-                          root.countryHovered(hoverKey, modelData.iso, modelData.name);
-                        }
-                        onExited: {
-                          hoverReported = false;
-                          root.hoverExited(hoverKey);
-                        }
-                        onPressed: root.hoverExited(hoverKey)
-                        onClicked: root.countrySelected(modelData.iso, modelData.name)
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            PanelSectionHeader {
-              text: root.selectedName
-                ? strings.t("panel.countryStations").arg(Model.prettyCountry(root.selectedName).toUpperCase())
-                : strings.t("panel.stations")
-              foreground: root.fg
-              fontFamily: root.fontFamily
-            }
-            Rectangle {
-              width: parent.width
-              height: Style.space(196)
-              radius: Style.cornerRadius
-              color: Util.alpha(root.fg, 0.045)
-              border.width: 1
-              border.color: Util.alpha(root.fg, 0.14)
-              clip: true
-
-              Text {
-                visible: root.loadingStations
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: strings.t("directory.loadingStations").arg(Model.prettyCountry(root.selectedName))
-                color: Util.alpha(root.fg, 0.6)
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-                font.italic: true
-              }
-              Text {
-                visible: !root.loadingStations && root.stations.length === 0
-                anchors.centerIn: parent
-                width: parent.width - Style.space(24)
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                textFormat: Text.PlainText
-                text: root.stationError || strings.t("directory.stationsHint")
-                color: root.stationError ? Commons.Color.urgent : Util.alpha(root.fg, 0.5)
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-              }
-
-              Flickable {
-                anchors.fill: parent
-                anchors.margins: Style.space(4)
-                contentWidth: width
-                id: stationList
-                onMovementStarted: root.hoverExited("")
-                contentHeight: stationCol.implicitHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                interactive: contentHeight > height
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                Column {
-                  id: stationCol
-                  width: parent.width
-                  Repeater {
-                    model: root.stations
-                    Rectangle {
-                      required property var modelData
-                      width: stationCol.width
-                      height: Style.space(40)
-                      radius: Style.cornerRadius
-                      color: (root.currentStation && modelData.uuid === root.currentStation.uuid)
-                        ? Style.selectedFillFor(root.fg, Commons.Color.accent)
-                        : (stHover.containsMouse ? Style.hoverFillFor(root.fg, Commons.Color.accent) : "transparent")
-                      Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-
-                      Row {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: Style.space(10)
-                        anchors.rightMargin: Style.space(10)
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: Style.space(8)
-                        Text {
-                          text: (root.currentStation && modelData.uuid === root.currentStation.uuid && root.playing) ? "▶" : "♫"
-                          width: Style.space(16)
-                          color: (root.currentStation && modelData.uuid === root.currentStation.uuid) ? Commons.Color.accent : Util.alpha(root.fg, 0.55)
-                          font.family: root.fontFamily
-                          font.pixelSize: Style.font.body
-                          Behavior on color { ColorAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
-                        }
-                        Column {
-                          width: parent.width - Style.space(16) - Style.space(8)
-                          spacing: 1
-                          Text {
-                            textFormat: Text.PlainText
-                            width: parent.width
-                            text: modelData.name
-                            color: root.fg
-                            font.family: root.fontFamily
-                            font.pixelSize: Style.font.body
-                            elide: Text.ElideRight
-                          }
-                          Text {
-                            textFormat: Text.PlainText
-                            width: parent.width
-                            text: (modelData.state ? modelData.state + " · " : "") + Model.streamMeta(modelData)
-                            color: Util.alpha(root.fg, 0.55)
-                            font.family: root.fontFamily
-                            font.pixelSize: Style.font.caption
-                            elide: Text.ElideRight
-                          }
-                        }
-                      }
-                      MouseArea {
-                        id: stHover
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        readonly property string hoverKey: "station:" + modelData.uuid
-                        property bool hoverReported: false
-                        onPositionChanged: function (mouse) {
-                          if (pressed || stationList.moving || !stationMotion.moved(stHover, mouse) || hoverReported) return;
-                          hoverReported = true;
-                          root.stationHovered(hoverKey, modelData);
-                        }
-                        onExited: {
-                          hoverReported = false;
-                          root.hoverExited(hoverKey);
-                        }
-                        onPressed: root.hoverExited(hoverKey)
-                        onClicked: root.stationClicked(modelData)
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        // ---- Now playing footer ----
-        PanelSeparator { foreground: root.fg }
-        Row {
-          visible: root.playbackError !== ""
-          spacing: Style.space(8)
-          Button {
-            text: strings.t("player.retry")
-            bordered: true
-            onClicked: root.retryRequested()
-          }
-          Button {
-            text: strings.t("player.next")
-            bordered: true
-            enabled: root.hasNextStation
-            onClicked: root.nextRequested()
-          }
-        }
-        Row {
-          width: parent.width
-          spacing: Style.space(10)
-
-          Button {
-            id: transport
-            text: root.canStop ? "⏹" : "▶"
-            fontSize: Style.font.title
-            bordered: true
-            tooltipText: strings.t(root.canStop ? "player.stop" : "player.play")
-            anchors.verticalCenter: parent.verticalCenter
-            onClicked: root.playToggleRequested(true)
-          }
-          Column {
-            width: Math.max(0, parent.width - transport.width - mute.width - volSlider.width - garden.width - parent.spacing * 4)
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 2
-            Text {
-              textFormat: Text.PlainText
-              width: parent.width
-              text: root.buffering ? root.statusText : root.nowPlayingText
-              color: root.fg
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-              font.bold: root.playing
-              elide: Text.ElideRight
-            }
-            Text {
-              textFormat: Text.PlainText
-              width: parent.width
-              text: root.playbackError || root.countryError || (root.buffering ? "" : root.statusText)
-              color: root.playbackError || root.countryError ? Commons.Color.urgent : Util.alpha(root.fg, 0.6)
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              elide: Text.ElideRight
-            }
-          }
-          Button {
-            id: mute
-            text: root.muted ? "󰝟" : "󰕾"
-            fontSize: Style.font.title
-            bordered: false
-            tooltipText: strings.t(root.muted ? "player.unmute" : "player.mute")
-            anchors.verticalCenter: parent.verticalCenter
-            onClicked: root.muteToggled()
-          }
-          PanelSlider {
-            id: volSlider
-            width: Style.space(120)
-            anchors.verticalCenter: parent.verticalCenter
-            bar: root.bar
-            value: root.volume
-            onMoved: function (v) { root.volumeMoved(v); }
-            onReleased: function (v) { root.volumeReleased(v); }
-          }
-          Button {
-            id: garden
-            text: strings.t("panel.garden")
-            fontSize: Style.font.caption
-            bordered: true
-            tooltipText: strings.t("panel.openGarden")
-            anchors.verticalCenter: parent.verticalCenter
-            onClicked: root.gardenRequested()
-          }
-        }
-
-        Item { width: parent.width; height: Style.space(2) }
+      focus: true
+      Keys.priority: Keys.BeforeItem
+      Keys.onPressed: function (event) {
+        var ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
+        var shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+        var step = Style.space(40);
+        if (ctrl && event.key === Qt.Key_Left) root.stepTab(-1);
+        else if (ctrl && event.key === Qt.Key_Right) root.stepTab(1);
+        else if (shift && !ctrl && event.key === Qt.Key_Left) globeCard.rotate(step, 0);
+        else if (shift && !ctrl && event.key === Qt.Key_Right) globeCard.rotate(-step, 0);
+        else if (shift && !ctrl && event.key === Qt.Key_Up) globeCard.rotate(0, step);
+        else if (shift && !ctrl && event.key === Qt.Key_Down) globeCard.rotate(0, -step);
+        else return;
+        event.accepted = true;
       }
     }
+
+    Item {
+      id: layout
+      anchors.fill: parent
+      readonly property real railWidth: Math.min(Style.space(340), Math.round(width * 0.5))
+
+      GlobeCard {
+        id: globeCard
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: divider.left
+        points: root.globePoints
+        stationDots: root.stationDots
+        selectedIso: root.selectedIso
+        playingIso: root.playingIso
+        popupOpen: root.open
+        autoSpin: root.autoSpin
+        showTerminator: root.showTerminator
+        title: strings.t("panel.title")
+        subtitle: root.placeLine
+        hint: strings.t("globe.hint")
+        tips: root.tips
+        onCountryHovered: function (key, iso, name) { root.countryHovered(key, iso, name); }
+        onCountrySelected: function (iso, name) { root.chooseCountry(iso, name); }
+        onHoverExited: function (key) { root.hoverExited(key); }
+        onInteracted: root.focusKeys()
+        onRecenterRequested: root.recenterGlobe()
+      }
+
+      Rectangle {
+        id: divider
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: column.left
+        width: 1
+        color: Util.alpha(root.fg, 0.12)
+      }
+
+      Item {
+        id: column
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        width: layout.railWidth
+
+        // ---- control strip ----
+        Item {
+          id: strip
+          anchors.top: parent.top
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.leftMargin: Style.space(12)
+          height: Style.space(32)
+
+          Button {
+            id: hoverPill
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            iconText: Glyph.radio
+            text: strings.t(root.hoverPlay ? "panel.hoverOn" : "panel.hoverOff")
+            fontSize: Style.font.caption
+            iconSize: Style.font.bodySmall
+            bordered: true
+            selected: root.hoverPlay
+            tooltipText: strings.t("panel.hoverTip")
+            onClicked: root.hoverPlayToggled()
+          }
+          Row {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(4)
+            Button {
+              iconText: Glyph.help
+              tooltipText: strings.t("panel.keys")
+              selected: root.helpOpen
+              onClicked: root.helpOpen = !root.helpOpen
+            }
+            Button {
+              iconText: Glyph.close
+              tooltipText: strings.t("panel.close")
+              onClicked: root.closeRequested()
+            }
+          }
+        }
+
+        PanelRail {
+          id: rail
+          anchors.top: strip.bottom
+          anchors.topMargin: Style.space(4)
+          anchors.bottom: footerRule.top
+          anchors.bottomMargin: Style.space(4)
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.leftMargin: Style.space(12)
+
+          tabLabels: root.tabLabels
+          tabIndex: root.tabIndex
+          searchText: root.searchText
+          placeholder: strings.t("panel.searchPlaceholder")
+          clearTip: strings.t("panel.clearSearch")
+          stationRows: root.tabIndex === 1 ? [] : root.stationRows
+          countryRows: root.tabIndex === 1 ? root.filteredCountries.slice(0, 300) : []
+          listHeader: root.listHeader
+          loading: root.railLoading
+          loadingText: root.loadingText
+          errorText: root.railError
+          retryText: root.tabIndex === 1 ? strings.t("panel.reload") : ""
+          emptyTitle: root.emptyTitle
+          emptyHint: root.emptyHint
+          currentStation: root.currentStation
+          playing: root.playing
+          buffering: root.buffering
+          favoriteIds: root.favoriteIds
+          selectedIso: root.selectedIso
+          playingIso: root.playingIso
+          keyboardCursor: root.keyboardCursor
+          cursorIndex: root.cursorIndex
+
+          onTabRequested: function (index) { root.setTab(index); root.focusKeys(); }
+          onSearchEdited: function (text) { root.searchText = text; }
+          onSearchAccepted: { root.activateCursorOrFirst(); }
+          onSearchLeft: root.focusKeys()
+          onSearchNavigatedDown: { root.focusKeys(); root.moveCursor(1); }
+          onStationActivated: function (station) { root.activateStation(station); root.focusKeys(); }
+          onFavoriteToggled: function (station) { root.favoriteToggled(station); root.focusKeys(); }
+          onCountryChosen: function (iso, name) { root.chooseCountry(iso, name); }
+          onStationHovered: function (key, station) { root.stationHovered(key, station); }
+          onCountryHovered: function (key, iso, name) { root.countryHovered(key, iso, name); }
+          onHoverExited: function (key) { root.hoverExited(key); }
+          onPointerTookCursor: root.keyboardCursor = false
+          onReloadRequested: root.reloadRequested()
+        }
+
+        // ---- keyboard map ----
+        Rectangle {
+          id: help
+          visible: root.helpOpen
+          anchors.fill: rail
+          anchors.topMargin: Style.space(4)
+          color: Commons.Color.popups.background
+          z: 5
+          MouseArea { anchors.fill: parent; onClicked: root.helpOpen = false }
+          Column {
+            anchors.fill: parent
+            anchors.topMargin: Style.space(4)
+            spacing: Style.space(3)
+            Text {
+              text: strings.t("help.title")
+              color: root.fg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+              font.letterSpacing: 0.8
+              bottomPadding: Style.space(4)
+            }
+            Repeater {
+              model: [
+                ["/", "help.search"], ["Esc", "help.escape"], ["↑ ↓  j k", "help.move"],
+                ["Enter", "help.enter"], ["Space", "help.space"], ["F", "help.favorite"],
+                ["R", "help.random"], ["Shift+R", "help.reload"], ["S", "help.hover"],
+                ["M", "help.mute"], ["+ −", "help.volume"], ["[ ]  Ctrl+←→", "help.tabs"],
+                ["Shift+←↑→↓", "help.rotate"], ["Tab", "help.panel"], ["?", "help.toggle"]
+              ]
+              Item {
+                required property var modelData
+                width: help.width
+                height: Style.space(20)
+                Text {
+                  width: Style.space(120)
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: parent.modelData[0]
+                  color: Commons.Color.accent
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                }
+                Text {
+                  anchors.left: parent.left
+                  anchors.leftMargin: Style.space(124)
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: strings.t(parent.modelData[1])
+                  color: Util.alpha(root.fg, 0.8)
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                }
+              }
+            }
+          }
+        }
+
+        PanelSeparator {
+          id: footerRule
+          anchors.bottom: footer.top
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.leftMargin: Style.space(12)
+          foreground: root.fg
+        }
+
+        PlayerFooter {
+          id: footer
+          anchors.bottom: parent.bottom
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.leftMargin: Style.space(12)
+          station: root.currentStation
+          opened: root.open
+          playing: root.playing
+          buffering: root.buffering
+          canStop: root.canStop
+          canNext: root.nextAvailable
+          canPrevious: root.canPrevious
+          favorite: root.currentFavorite
+          failed: root.failed
+          errorText: root.playbackError || (root.playbackFailed ? strings.t("player.unreachable") : "")
+          statusText: root.statusText
+          trackTitle: root.nowTitle
+          idleTitle: strings.t("player.nothing")
+          idleHint: strings.t("player.idleHint")
+          muted: root.muted
+          volume: root.volume
+          tips: root.tips
+          retryText: strings.t("player.retry")
+          nextText: strings.t("player.next")
+          onPlayToggled: root.playToggleRequested(true)
+          onPreviousClicked: root.previousRequested()
+          onNextClicked: root.nextRequested()
+          onRandomClicked: root.randomRequested()
+          onFavoriteToggled: if (root.currentStation) root.favoriteToggled(root.currentStation)
+          onRetryClicked: root.retryRequested()
+          onMuteToggled: root.muteToggled()
+          onVolumeMoved: function (v) { root.volumeMoved(v); }
+          onVolumeReleased: function (v) { root.volumeReleased(v); }
+          onVolumeStepped: function (delta) { root.stepVolume(delta); }
+        }
+      }
+    }
+  }
+
+  function activateCursorOrFirst() {
+    cursorIndex = -1;
+    activateCursor();
+    focusKeys();
   }
 }
