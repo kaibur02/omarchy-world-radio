@@ -168,7 +168,7 @@ KeyboardPanel {
   onSearchResultsChanged: cursorIndex = -1
 
   function syncSearch() {
-    var q = searchActive ? trimmedSearch : "";
+    var q = tabIndex === 0 && searchText.trim().length >= 2 ? searchText.trim() : "";
     if (q === requestedQuery) { searchTimer.stop(); return; }
     if (q === "") {
       searchTimer.stop();
