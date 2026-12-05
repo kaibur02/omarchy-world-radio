@@ -4,6 +4,7 @@
 # Usage: tests/smoke.sh [output-directory]
 # WORLD_RADIO_SMOKE_MODE=1366x768 renders on another output size (default 1280x800).
 # WORLD_RADIO_SMOKE_ONLY=<scenario> renders just that popup scenario;
+# WORLD_RADIO_SMOKE_ONLY=release-demo records a GIF instead (requires ffmpeg).
 # WORLD_RADIO_SMOKE_VERBOSE=1 prints the QML log of every render.
 set -euo pipefail
 
@@ -60,6 +61,10 @@ set -e
 if [[ ${1:-} == -p && ${2:-} == "$WORLD_RADIO_SMOKE_WORK"/* && -f $2/shell.qml ]]; then
   sed -i -E -e '/^import qs\.Commons$/a import qs.Commons as SmokeCommons' \
     -e 's/(^|[^[:alnum:]_.])Color\./\1SmokeCommons.Color./g' "$2/shell.qml"
+fi
+if [[ ${WORLD_RADIO_FIXTURE:-} == release-demo ]]; then
+  # Leave the real panel mapped while the private seat runs the demo.
+  sed -i 's/root.step === 2/root.step === 17/' "$2/shell.qml"
 fi
 export QT_QPA_PLATFORM=wayland
 export HOME="$WORLD_RADIO_SMOKE_WORK/home"
@@ -145,6 +150,21 @@ for scenario in "${scenarios[@]}"; do
   fi
   cp -- "$image" "$output/popup-$name.png"
 done
+if [[ ${WORLD_RADIO_SMOKE_ONLY:-} == release-demo ]]; then
+  if ! command -v ffmpeg >/dev/null; then
+    printf 'World Radio demo capture requires ffmpeg.\n' >&2
+    exit 1
+  fi
+  export WORLD_RADIO_DEMO_SCRIPT="$tests/capture-demo.sh"
+  export WORLD_RADIO_DEMO_FRAMES="$work/frames"
+  mkdir "$WORLD_RADIO_DEMO_FRAMES"
+  WORLD_RADIO_FIXTURE=release-demo preview --out "$work/popup-bar.png"
+  [[ -s $WORLD_RADIO_DEMO_FRAMES/083.png ]]
+  ffmpeg -hide_banner -loglevel error -y -filter_complex_threads 1 \
+    -framerate 12 -i "$WORLD_RADIO_DEMO_FRAMES/%03d.png" \
+    -filter_complex '[0:v]scale=min(720\,iw):-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle' \
+    -loop 0 "$output/demo.gif"
+fi
 if [[ ! -s $work/bar.png ]]; then
   printf 'World Radio smoke did not capture the bar.\n' >&2
   exit 1

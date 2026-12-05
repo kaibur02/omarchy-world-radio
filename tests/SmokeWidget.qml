@@ -49,9 +49,69 @@ Radio.Widget {
     }
   }
 
+  readonly property bool releaseMedia: fixture === "release-preview" || fixture === "release-demo"
+  property var demoPanel: null
+  property int demoTunes: 0
+  property bool demoSearched: false
+  property bool demoStarred: false
+
+  // Keep the real panel, intent handlers, Surf dwell and gain transitions.
+  // Substitute only the directory response and stream state for the demo.
+  function tuneStation(s, queue, continueHistory) {
+    if (root.fixture !== "release-demo") {
+      console.error("SMOKE_ERROR: unexpected stream request from a still fixture")
+      return
+    }
+    const player = root.children.find(item => "reported" in item && "currentStation" in item)
+    player.playing = false
+    player.currentStation = s
+    player.queue = queue
+    demoPanel.nowTitle = s === root.stations[1] ? "Low Tide - Harbour Lights" : "Slate Echo - Riverside"
+    player.playing = true
+    if (++demoTunes === 1) demoZoom.start()
+    if (demoTunes === 2 && s !== root.stations[2])
+      console.error("SMOKE_ERROR: demo tuned the wrong Surf station")
+  }
+
+  function searchStations(query) {
+    if (root.fixture !== "release-demo") return
+    const term = query.toLowerCase()
+    demoPanel.searchResults = term ? root.stations.filter(s => s.name.toLowerCase().includes(term)) : []
+    if (term === "jazz" && demoPanel.searchResults.length === 1) demoSearched = true
+    if (demoSearched && !term) {
+      const globe = demoPanel.globeCard.globe
+      globe.zoomTo(1.4)
+      globe.centerLat = 48
+      globe.centerLon = 10
+    }
+  }
+
+  function toggleFavorite(station) {
+    if (root.fixture !== "release-demo" || !demoPanel || !station) return
+    const ids = Object.assign({}, demoPanel.favoriteIds)
+    ids[station.uuid] = !ids[station.uuid]
+    demoPanel.favoriteIds = ids
+    if (station === root.stations[2] && ids[station.uuid]) demoStarred = true
+  }
+
   function applyFixture(panel) {
     const list = root.stations
     const playingStation = list[1]
+    if (root.fixture === "release-demo") {
+      demoPanel = panel
+      const globe = panel.globeCard.globe
+      globe.centerLat = 48
+      globe.centerLon = 10
+      const bridge = root.children.find(item => "childAlive" in item && "active" in item)
+      bridge.active = false
+      panel.showSurfHint = Qt.binding(() => root.surfActive && demoTunes < 2)
+      panel.favoriteIds = { [list[0].uuid]: true, [list[1].uuid]: true, [list[3].uuid]: true }
+      const center = globe.mapToItem(null, globe.width / 2, globe.height / 2)
+      demoCapture.command = ["bash", Quickshell.env("WORLD_RADIO_DEMO_SCRIPT"), popupGeometry(panel),
+        String(Math.round(center.x)), String(Math.round(center.y))]
+      demoCapture.running = true
+      return
+    }
     if (root.fixture === "default") return
     if (root.fixture === "surf-off") {
       root.settings = { hoverPlay: false }
@@ -108,6 +168,50 @@ Radio.Widget {
       panel.canPrevious = true
       panel.playbackFailed = true
       panel.playbackError = "Stream unreachable."
+    }
+  }
+
+  function popupGeometry(panel) {
+    const origin = panel.cardOrigin
+    return Math.round(origin.x) + "," + Math.round(origin.y) + " "
+      + Math.round(panel.contentWidth) + "x" + Math.round(panel.contentHeight)
+  }
+
+  Timer {
+    id: demoZoom
+    interval: 900
+    onTriggered: {
+      root.demoPanel.globeCard.globe.zoomTo(1.95)
+      demoHover.start()
+    }
+  }
+
+  Timer {
+    id: demoHover
+    interval: 430
+    onTriggered: {
+      const panel = root.demoPanel
+      const globe = panel.globeCard.globe
+      const dot = globe.stationMarkers.find(marker => marker.point.uuid === root.stations[2].uuid)
+      if (!dot) {
+        console.error("SMOKE_ERROR: demo station marker is outside the globe camera")
+        return
+      }
+      // Hit the real projected station and run the globe's normal hover/dwell path.
+      globe.moveHover(globe.width / 2 + dot.x, globe.height / 2 + dot.y)
+      if (panel.surfDwellKey !== "globe:station:" + dot.point.uuid)
+        console.error("SMOKE_ERROR: demo station did not start Surf dwell")
+    }
+  }
+
+  Process {
+    id: demoCapture
+    stderr: StdioCollector { id: demoErrors }
+    onExited: function(code) {
+      if (code !== 0) console.error("SMOKE_ERROR: demo capture failed: " + demoErrors.text)
+      if (root.demoTunes !== 2 || !root.demoSearched || !root.demoStarred)
+        console.error("SMOKE_ERROR: demo actions did not finish (tunes " + root.demoTunes
+          + ", search " + root.demoSearched + ", favorite " + root.demoStarred + ")")
     }
   }
 
@@ -206,12 +310,13 @@ Radio.Widget {
       const panel = Array.from(root.resources).find(item => "anchorItem" in item && "focusTarget" in item)
       if (!root.opened || !panel || !panel.backingWindowVisible) return
       done = true
-      if (root.fixture === "release-preview") {
+      if (root.releaseMedia) {
         // Keep the long-name test in the regular fixtures.
         root.stations = root.stations.map((s, i) => i === 3
           ? Object.assign({}, s, { name: "Bayern Klassik" }) : s)
       }
       root.applyFixture(panel)
+      if (root.fixture === "release-demo") return
       settle.panel = panel
       // Optional key script: WORLD_RADIO_KEYS holds `wtype` arguments. A
       // headless compositor focuses nothing by itself, so click an empty
@@ -281,10 +386,7 @@ Radio.Widget {
         if (++surfWaits < 12) { restart(); return }
         console.error("SMOKE_ERROR: S did not toggle Surf")
       }
-      const origin = panel.cardOrigin
-      const geometry = Math.round(origin.x) + "," + Math.round(origin.y) + " "
-        + Math.round(panel.contentWidth) + "x" + Math.round(panel.contentHeight)
-      capture.command = ["grim", "-g", geometry, Quickshell.env("WORLD_RADIO_POPUP_IMAGE")]
+      capture.command = ["grim", "-g", root.popupGeometry(panel), Quickshell.env("WORLD_RADIO_POPUP_IMAGE")]
       capture.running = true
     }
   }
