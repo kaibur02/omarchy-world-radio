@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 import qs.Commons as Commons
 import "GlobeMath.js" as GlobeMath
 
@@ -18,8 +19,7 @@ Canvas {
   readonly property color night: Commons.Color.background
   readonly property color twilight: Commons.Color.warning
   readonly property bool light: Commons.Util.luminance(background) > 0.5
-
-  property var oceanGradient: null
+  readonly property color ocean: Qt.rgba(background.r, background.g, background.b, 1)
 
   readonly property var graticule: makeGraticule()
   readonly property var land: countries.map(country => country.rings.map(boundRing))
@@ -27,21 +27,49 @@ Canvas {
   renderTarget: Canvas.Image
   renderStrategy: Canvas.Immediate
   antialiasing: true
+  clip: true
   onViewChanged: requestPaint()
   onInMotionChanged: requestPaint()
   onSunChanged: requestPaint()
-  onBackgroundChanged: {
-    oceanGradient = null;
-    requestPaint();
-  }
+  onBackgroundChanged: requestPaint()
   onForegroundChanged: requestPaint()
   onBorderChanged: requestPaint()
   onAccentChanged: requestPaint()
   onNightChanged: requestPaint()
   onTwilightChanged: requestPaint()
-  onAvailableChanged: {
-    oceanGradient = null;
-    if (available) requestPaint();
+  onAvailableChanged: if (available) requestPaint()
+
+  // Keep the opaque ocean in the scene graph. A missing or late Canvas
+  // texture then reveals ocean instead of the popup behind the globe.
+  Shape {
+    anchors.centerIn: parent
+    width: 200
+    height: 200
+    scale: map.view.radius / 100
+    visible: map.view.radius > 0
+    z: -1
+
+    ShapePath {
+      strokeWidth: -1
+      fillGradient: RadialGradient {
+        centerX: 100
+        centerY: 100
+        centerRadius: 100
+        focalX: 70
+        focalY: 66
+        GradientStop { position: 0; color: Qt.lighter(map.ocean, map.light ? 1.03 : 1.18) }
+        GradientStop { position: 0.62; color: map.ocean }
+        GradientStop { position: 1; color: Qt.darker(map.ocean, map.light ? 1.20 : 1.52) }
+      }
+      PathAngleArc {
+        centerX: 100
+        centerY: 100
+        radiusX: 100
+        radiusY: 100
+        startAngle: 0
+        sweepAngle: 360
+      }
+    }
   }
 
   function makeGraticule() {
@@ -216,21 +244,6 @@ Canvas {
 
     ctx.save();
     ctx.translate(width / 2, height / 2);
-    if (!oceanGradient) {
-      const gradient = ctx.createRadialGradient(-0.30, -0.34, 0, 0, 0, 1);
-      gradient.addColorStop(0, Qt.lighter(background, light ? 1.03 : 1.18));
-      gradient.addColorStop(0.62, background);
-      gradient.addColorStop(1, Qt.darker(background, light ? 1.20 : 1.52));
-      oceanGradient = gradient;
-    }
-    ctx.save();
-    ctx.scale(radius, radius);
-    ctx.fillStyle = oceanGradient;
-    ctx.beginPath();
-    ctx.arc(0, 0, 1, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.restore();
-
     if (!inMotion) drawGrid(ctx);
     drawLand(ctx);
     drawNight(ctx);
