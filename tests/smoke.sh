@@ -5,6 +5,7 @@
 # WORLD_RADIO_SMOKE_MODE=1366x768 renders on another output size (default 1280x800).
 # WORLD_RADIO_SMOKE_ONLY=<scenario> renders just that popup scenario;
 # WORLD_RADIO_SMOKE_ONLY=release-demo records a GIF instead (requires ffmpeg).
+# WORLD_RADIO_SMOKE_ONLY=showcase captures the documentation fixtures.
 # WORLD_RADIO_SMOKE_VERBOSE=1 prints the QML log of every render.
 set -euo pipefail
 
@@ -38,10 +39,11 @@ trap 'exit 143' TERM
 mkdir -m 700 "$work/runtime"
 mkdir "$work/bin" "$work/plugin"
 mkdir -p "$work/home/.local/state/omarchy/current"
-if [[ -d $HOME/.local/state/omarchy/current/theme ]]; then
+if [[ ${WORLD_RADIO_SMOKE_ONLY:-} != showcase && -d $HOME/.local/state/omarchy/current/theme ]]; then
   ln -s "$HOME/.local/state/omarchy/current/theme" "$work/home/.local/state/omarchy/current/theme"
 fi
 ln -s "$repo" "$work/plugin/radio"
+cp -- "$tests/Showcase.qml" "$work/plugin/"
 cp -- "$tests/SmokeWidget.qml" "$work/plugin/SmokeWidget.qml"
 jq '.entryPoints.barWidget = "SmokeWidget.qml"' "$repo/manifest.json" > "$work/plugin/manifest.json"
 
@@ -65,6 +67,8 @@ fi
 if [[ ${WORLD_RADIO_FIXTURE:-} == release-demo ]]; then
   # Leave the real panel mapped while the private seat runs the demo.
   sed -i 's/root.step === 2/root.step === 17/' "$2/shell.qml"
+elif [[ ${WORLD_RADIO_FIXTURE:-} == showcase-themes ]]; then
+  sed -i 's/root.step === 2/root.step === 5/' "$2/shell.qml"
 fi
 export QT_QPA_PLATFORM=wayland
 export HOME="$WORLD_RADIO_SMOKE_WORK/home"
@@ -118,6 +122,52 @@ preview() {
   fi
   return "$status"
 }
+
+if [[ ${WORLD_RADIO_SMOKE_ONLY:-} == showcase ]]; then
+  themes_dir=${OMARCHY_PATH:-/usr/share/omarchy}/themes
+  themes=(tokyo-night catppuccin-latte gruvbox flexoki-light hackerman retro-82)
+  mkdir "$work/themes"
+  for theme in "${themes[@]}"; do
+    mkdir "$work/themes/$theme"
+    cp -- "$themes_dir/$theme/colors.toml" "$work/themes/$theme/"
+    if [[ -f $themes_dir/$theme/shell.toml ]]; then
+      cp -- "$themes_dir/$theme/shell.toml" "$work/themes/$theme/"
+    else
+      touch "$work/themes/$theme/shell.toml"
+    fi
+  done
+
+  # Point only the private home at the selected theme.
+  theme_link="$work/home/.local/state/omarchy/current/theme"
+  showcase_theme() { ln -sfnT -- "$work/themes/$1" "$theme_link"; }
+  showcase_theme tokyo-night
+  export WORLD_RADIO_SHOWCASE_OUTPUT="$output"
+  export WORLD_RADIO_SHOWCASE_PALETTES="$work/palettes.json"
+  for theme in "${themes[@]}"; do
+    jq -n --arg name "$theme" --rawfile colors "$work/themes/$theme/colors.toml" \
+      --rawfile shell "$work/themes/$theme/shell.toml" '{name: $name, colors: $colors, shell: $shell}'
+  done | jq -s . > "$WORLD_RADIO_SHOWCASE_PALETTES"
+
+  preview --out "$output/bar-idle.png"
+  for state in tuning playing; do
+    preview --set "barFixture=$state" --out "$output/bar-$state.png"
+  done
+  WORLD_RADIO_FIXTURE=showcase-themes preview --out "$work/bar.png"
+  for theme in "${themes[@]}"; do
+    background=$(sed -En 's/^background[[:space:]]*=[[:space:]]*"(#[[:xdigit:]]{6})".*/\1/p' "$work/themes/$theme/colors.toml")
+    accent=$(sed -En 's/^accent[[:space:]]*=[[:space:]]*"(#[[:xdigit:]]{6})".*/\1/p' "$work/themes/$theme/colors.toml")
+    grep -iqF "SHOWCASE_PALETTE $theme $background $accent" "$WORLD_RADIO_QML_LOG"
+    [[ -s $output/$theme.png ]]
+  done
+  showcase_theme gruvbox
+  WORLD_RADIO_FIXTURE=showcase-surf preview --out "$work/bar.png"
+  showcase_theme retro-82
+  WORLD_RADIO_FIXTURE=showcase-night preview --out "$work/bar.png"
+  showcase_theme catppuccin-latte
+  WORLD_RADIO_FIXTURE=showcase-browse preview --out "$work/bar.png"
+  for shot in surf night browse help; do [[ -s $output/$shot.png ]]; done
+  exit 0
+fi
 
 preview --out "$work/bar.png"
 # name:fixture:wtype arguments (empty = none). Key scripts click the popup for

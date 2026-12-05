@@ -37,6 +37,30 @@ Radio.Widget {
   // Which panel state to render: default, playing, favorites, countries,
   // error, zoomed.
   property string fixture: "default"
+  property string barFixture: ""
+  onBarFixtureChanged: {
+    if (barFixture === "tuning") tuningPulse.start()
+    if (barFixture === "playing") setBarPlayback(true)
+  }
+
+  function setBarPlayback(playing) {
+    const bridge = root.children.find(item => "childAlive" in item && "active" in item)
+    bridge.active = false
+    const player = root.children.find(item => "reported" in item && "currentStation" in item)
+    player.currentStation = root.stations[0]
+    player.playing = playing
+    player.buffering = !playing
+  }
+
+  Timer {
+    id: tuningPulse
+    // The bar preview grabs the strip 1400 ms after creating the widget.
+    interval: 1050
+    onTriggered: root.setBarPlayback(false)
+  }
+
+  Showcase { id: showcase; widget: root }
+
   property bool showPopup: false
   onShowPopupChanged: if (showPopup) open()
 
@@ -95,6 +119,12 @@ Radio.Widget {
   }
 
   function applyFixture(panel) {
+    if (root.fixture.startsWith("showcase-")) {
+      const names = ["Copper Kite FM", "Harbor Loom Radio", "Riverside Velvet Jazz",
+        "Cloud Orchard Classics", "Amber Dial Pop", "Birchline Signal",
+        "Fern Hour Radio", "Small Hours Beats", "Night Tram Rock"]
+      root.stations = root.stations.map((s, i) => Object.assign({}, s, { name: names[i] }))
+    }
     const list = root.stations
     const playingStation = list[1]
     if (root.fixture === "release-demo") {
@@ -143,12 +173,13 @@ Radio.Widget {
     }
     panel.currentStation = playingStation
     panel.playingIso = "DE"
-    if (root.fixture === "playing" || root.fixture === "favorites" || root.fixture === "zoomed" || root.fixture === "release-preview") {
+    if (root.fixture === "playing" || root.fixture === "favorites" || root.fixture === "zoomed" || root.fixture === "release-preview" || root.fixture.startsWith("showcase-")) {
       panel.playing = true
       panel.canStop = true
       panel.canNext = true
       panel.canPrevious = true
-      panel.nowTitle = "Low Tide - Harbour Lights"
+      panel.nowTitle = root.fixture.startsWith("showcase-")
+        ? "Window Static - Blue Hour Sketch" : "Low Tide - Harbour Lights"
       panel.favorites = [list[1], list[3], list[0]]
       const ids = {}
       for (const s of panel.favorites) ids[s.uuid] = true
@@ -317,6 +348,10 @@ Radio.Widget {
       }
       root.applyFixture(panel)
       if (root.fixture === "release-demo") return
+      if (root.fixture.startsWith("showcase-")) {
+        showcase.start(root.fixture, panel)
+        return
+      }
       settle.panel = panel
       // Optional key script: WORLD_RADIO_KEYS holds `wtype` arguments. A
       // headless compositor focuses nothing by itself, so click an empty
