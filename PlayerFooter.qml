@@ -87,7 +87,7 @@ Item {
     width: Style.space(40)
     height: width
     radius: Style.cornerRadius
-    color: Util.alpha(root.accent, 0.14)
+    color: root.hasStation ? Util.alpha(root.accent, 0.14) : Util.alpha(root.fg, 0.06)
     clip: true
 
     Text {
@@ -95,7 +95,7 @@ Item {
       visible: !logo.ready
       textFormat: Text.PlainText
       text: root.hasStation ? root.monogram : Glyph.radio
-      color: root.accent
+      color: root.hasStation ? root.accent : Util.alpha(root.fg, 0.45)
       font.family: Style.font.family
       font.pixelSize: root.hasStation ? Style.font.subtitle : Style.font.title
       font.bold: true
@@ -230,6 +230,7 @@ Item {
 
     Button {
       iconText: Glyph.previous
+      iconSize: Style.font.body
       tooltipText: root.tips.previous || ""
       enabled: root.canPrevious
       opacity: enabled ? 1 : 0.4
@@ -239,6 +240,7 @@ Item {
     }
     Button {
       iconText: root.canStop ? Glyph.stop : Glyph.play
+      iconSize: Style.font.body
       tooltipText: root.canStop ? root.tips.stop : root.tips.play
       bordered: true
       selected: root.playing || root.buffering
@@ -248,6 +250,7 @@ Item {
     }
     Button {
       iconText: Glyph.next
+      iconSize: Style.font.body
       tooltipText: root.tips.next || ""
       enabled: root.canNext
       opacity: enabled ? 1 : 0.4
@@ -257,6 +260,7 @@ Item {
     }
     Button {
       iconText: Glyph.shuffle
+      iconSize: Style.font.body
       tooltipText: root.tips.random || ""
       horizontalPadding: Style.space(8)
       verticalPadding: Style.space(3)
