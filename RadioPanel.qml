@@ -378,17 +378,29 @@ KeyboardPanel {
       anchors.fill: parent
       focus: true
       Keys.priority: Keys.BeforeItem
+      readonly property var rotationKeys: ({
+        [Qt.Key_Left]: Globe.RotateLeft, [Qt.Key_Right]: Globe.RotateRight,
+        [Qt.Key_Up]: Globe.RotateUp, [Qt.Key_Down]: Globe.RotateDown
+      })
+      onActiveFocusChanged: if (!activeFocus && globeCard) globeCard.globe.stopKeyRotation()
+
       Keys.onPressed: function (event) {
-        var ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
-        var shift = (event.modifiers & Qt.ShiftModifier) !== 0;
-        var step = Style.space(40);
+        const ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
+        const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+        const arrow = rotationKeys[event.key];
         if (ctrl && event.key === Qt.Key_Left) root.stepTab(-1);
         else if (ctrl && event.key === Qt.Key_Right) root.stepTab(1);
-        else if (shift && !ctrl && event.key === Qt.Key_Left) globeCard.rotate(step, 0);
-        else if (shift && !ctrl && event.key === Qt.Key_Right) globeCard.rotate(-step, 0);
-        else if (shift && !ctrl && event.key === Qt.Key_Up) globeCard.rotate(0, step);
-        else if (shift && !ctrl && event.key === Qt.Key_Down) globeCard.rotate(0, -step);
-        else return;
+        else if (shift && !ctrl && arrow) {
+          if (!event.isAutoRepeat) globeCard.globe.pressRotationKey(arrow);
+        } else return;
+        event.accepted = true;
+      }
+      Keys.onReleased: function (event) {
+        const globe = globeCard.globe;
+        const released = event.key === Qt.Key_Shift ? globe.heldArrows
+          : globe.heldArrows & (rotationKeys[event.key] || 0);
+        if (!released) return;
+        if (!event.isAutoRepeat) globe.heldArrows &= ~released;
         event.accepted = true;
       }
     }

@@ -39,7 +39,6 @@ Item {
     globe.flyTo(ll[0], ll[1]);
   }
   function zoomBy(factor) { globe.zoomTo(globe.zoom * factor); }
-  function rotate(dx, dy) { globe.noteInteraction(); globe.rotate(dx, dy); }
   function recenter(lat, lon) {
     if (Number.isFinite(lat) && Number.isFinite(lon)) {
       globe.flyTo(lat, lon);

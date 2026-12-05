@@ -6,6 +6,8 @@ import "GlobeMath.js" as GlobeMath
 Item {
   id: root
 
+  enum RotationKey { RotateLeft = 1, RotateRight = 2, RotateUp = 4, RotateDown = 8 }
+
   property real centerLon: 15
   property real centerLat: 22
   property real zoom: 1
@@ -43,6 +45,14 @@ Item {
   property bool spinExpired: false
   property real coastX: 0
   property real coastY: 0
+  property int heldArrows: 0
+  property real keyVelocityX: 0
+  property real keyVelocityY: 0
+  property real keyStepProgress: 0
+  property real keyStepStartLon: 0
+  property real keyStepStartLat: 0
+  property real keyStepLon: 0
+  property real keyStepLat: 0
   property var flightStart: null
   property var flightEnd: null
   property real flightProgress: 0
@@ -72,6 +82,10 @@ Item {
                                        flightEnd.lat, flightEnd.lon, flightProgress);
     centerLat = next.lat;
     centerLon = next.lon;
+  }
+  onKeyStepProgressChanged: {
+    centerLon = GlobeMath.wrapLon(keyStepStartLon + keyStepLon * keyStepProgress);
+    centerLat = keyStepStartLat + keyStepLat * keyStepProgress;
   }
 
   function indexPoints() {
@@ -149,11 +163,78 @@ Item {
   }
 
   function rotate(dx, dy) {
-    centerLon = GlobeMath.wrapLon(centerLon - dx * 0.26 / zoom);
-    if (dy !== 0) centerLat = Math.max(-78, Math.min(78, centerLat + dy * 0.26 / zoom));
+    rotateDegrees(-dx * 0.26, dy * 0.26);
+  }
+
+  function rotateDegrees(lon, lat) {
+    if (lon !== 0) centerLon = GlobeMath.wrapLon(centerLon + lon / zoom);
+    if (lat !== 0) centerLat = Math.max(-78, Math.min(78, centerLat + lat / zoom));
+  }
+
+  function pressRotationKey(key) {
+    if (!active || pointer.pressed || (heldArrows & key)) return;
+    const wasMoving = keysMoving;
+    if (heldArrows === 0 && !wasMoving && !keyStepAnimation.running) stopCamera();
+    clearHover();
+    noteInteraction();
+    const x = Number(key === Globe.RotateRight) - Number(key === Globe.RotateLeft);
+    const y = Number(key === Globe.RotateUp) - Number(key === Globe.RotateDown);
+    heldArrows |= key;
+    if (motionAllowed) {
+      // A tap may be pressed and released between animation frames.
+      if (!wasMoving) {
+        keyVelocityX = 24 * x;
+        keyVelocityY = 24 * y;
+      }
+      return;
+    }
+
+    // Reduced motion uses one short nudge per physical press. Preserve any
+    // remaining travel when another nudge arrives before this one finishes.
+    const remaining = keyStepAnimation.running ? 1 - keyStepProgress : 0;
+    const step = 10 / zoom;
+    const lon = keyStepLon * remaining + step * x;
+    const lat = keyStepLat * remaining + step * y;
+    keyStepAnimation.stop();
+    keyStepStartLon = centerLon;
+    keyStepStartLat = centerLat;
+    keyStepLon = 0;
+    keyStepLat = 0;
+    keyStepProgress = 0;
+    keyStepLon = lon;
+    keyStepLat = lat === 0 ? 0 : Math.max(-78, Math.min(78, centerLat + lat)) - centerLat;
+    keyStepAnimation.start();
+  }
+
+  function stopKeyRotation() {
+    heldArrows = 0;
+    keyVelocityX = 0;
+    keyVelocityY = 0;
+    keyStepAnimation.stop();
+  }
+
+  readonly property bool keysMoving: motionAllowed
+    && (heldArrows !== 0 || keyVelocityX !== 0 || keyVelocityY !== 0)
+
+  function advanceKeyRotation(dt) {
+    const x = Number(!!(heldArrows & Globe.RotateRight)) - Number(!!(heldArrows & Globe.RotateLeft));
+    const y = Number(!!(heldArrows & Globe.RotateUp)) - Number(!!(heldArrows & Globe.RotateDown));
+    const directionLength = Math.hypot(x, y);
+    const speed = directionLength ? 78 / directionLength : 0;
+    const duration = Commons.Style.duration(directionLength ? 150 : 180);
+    const weight = 1 - Math.exp(-4000 * dt / duration);
+    keyVelocityX += (x * speed - keyVelocityX) * weight;
+    keyVelocityY += (y * speed - keyVelocityY) * weight;
+    if (!directionLength && Math.hypot(keyVelocityX, keyVelocityY) < 1) {
+      keyVelocityX = 0;
+      keyVelocityY = 0;
+    }
+    rotateDegrees(keyVelocityX * dt, keyVelocityY * dt);
+    noteInteraction();
   }
 
   function stopCamera() {
+    stopKeyRotation();
     coastX = 0;
     coastY = 0;
     flightAnimation.stop();
@@ -213,7 +294,8 @@ Item {
     countries: root.countries
     zoom: root.zoom
     sun: root.sun
-    inMotion: pointer.dragging || zoomAnimation.running || flightAnimation.running || cameraFrames.running
+    inMotion: pointer.dragging || zoomAnimation.running || flightAnimation.running
+      || cameraFrames.running || keyStepAnimation.running
   }
 
   GlobeOverlay {
@@ -261,6 +343,18 @@ Item {
   }
 
   NumberAnimation {
+    id: keyStepAnimation
+    target: root
+    property: "keyStepProgress"
+    from: 0
+    to: 1
+    // This animation is specifically the reduced-motion alternative to gliding.
+    duration: 150
+    easing.type: Easing.Bezier
+    easing.bezierCurve: Commons.Style.easeOut
+  }
+
+  NumberAnimation {
     id: sonarAnimation
     target: root
     property: "phase"
@@ -284,13 +378,15 @@ Item {
     id: cameraFrames
 
     readonly property bool coasting: root.coastX !== 0 || root.coastY !== 0
-    readonly property bool spinning: root.autoSpin && !root.spinExpired && root.playingIso === ""
+    readonly property bool spinning: root.autoSpin && !root.spinExpired && root.playingIso === "" && !root.keysMoving
       && !pointer.containsMouse && !pointer.pressed && !coasting && !flightAnimation.running && !zoomAnimation.running
 
-    running: root.motionAllowed && (coasting || spinning)
+    running: root.motionAllowed && (root.keysMoving || coasting || spinning)
     onTriggered: {
       const dt = Math.min(frameTime, 0.05);
-      if (coasting) {
+      if (root.keysMoving) {
+        root.advanceKeyRotation(dt);
+      } else if (coasting) {
         root.rotate(root.coastX * dt, root.coastY * dt);
         const decay = Math.pow(0.04, dt);
         root.coastX *= decay;
@@ -380,7 +476,8 @@ Item {
         velocityY += (dy * 1000 / elapsed - velocityY) * weight;
         root.rotate(dx, dy);
         lastSample = now;
-      } else if (!zoomAnimation.running && !flightAnimation.running && !cameraFrames.coasting) {
+      } else if (!zoomAnimation.running && !flightAnimation.running && !cameraFrames.coasting
+                 && !root.keysMoving && !keyStepAnimation.running) {
         root.moveHover(mouse.x, mouse.y);
       }
       lastX = mouse.x;
