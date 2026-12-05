@@ -66,6 +66,7 @@ WORLD_RADIO_QUICKSHELL=$(command -v quickshell)
 export WORLD_RADIO_SMOKE_WORK="$work"
 export WORLD_RADIO_QML_LOG="$work/quickshell.log"
 export WORLD_RADIO_POPUP_IMAGE="$work/popup.png"
+export WORLD_RADIO_SURF_STATE_DIR="$work/surf-state"
 export XDG_RUNTIME_DIR="$work/runtime"
 export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 export QT_SCALE_FACTOR=1
@@ -114,6 +115,9 @@ preview --out "$work/bar.png"
 # list cursor.
 scenarios=(
   "default:default:"
+  "surf-off:surf-off:"
+  "surf-live:surf-live:"
+  "surf-key:default:s"
   "playing:playing:"
   "favorites:favorites:"
   "countries:countries:"

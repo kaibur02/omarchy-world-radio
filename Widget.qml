@@ -16,7 +16,11 @@ Panel {
   property alias stations: directory.stations
   property alias selectedIso: directory.selectedIso
   property alias selectedName: directory.selectedName
-  property bool hoverPlay: setting("hoverPlay", true) === true || String(setting("hoverPlay", true)) === "true"
+  property bool surfEnabled: String(setting("surfEnabled", setting("hoverPlay", true))) === "true"
+  property bool surfSound: String(setting("surfSound", false)) === "true"
+  readonly property bool surfArmed: surf.armed
+  readonly property bool surfActive: surf.active
+  readonly property bool showSurfHint: surfActive && library && library.surfHintReady && !library.surfHintDismissed
   readonly property real storedVolume: {
     const value = Number(setting("volume", 0.8));
     return isFinite(value) ? Math.max(0, Math.min(1, value)) : 0.8;
@@ -24,7 +28,7 @@ Panel {
   property real volumePreview: -1
   property real volume: volumePreview < 0 ? storedVolume : volumePreview
   onStoredVolumeChanged: volumePreview = -1
-  onHoverPlayChanged: if (!hoverPlay) cancelHover();
+  onSurfActiveChanged: if (!surfActive) cancelHover()
 
   property int intent: 0
   property int directoryIntent: 0
@@ -35,7 +39,7 @@ Panel {
   property var heldStation: null
   property var heldQueue: []
   property var previousQueue: null
-  property RadioLibrary library: null
+  property SurfLibrary library: null
 
   readonly property var favorites: library ? library.favorites : []
   readonly property var favoriteIds: library ? library.favoriteIds : ({})
@@ -83,7 +87,7 @@ Panel {
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   Component.onCompleted: {
-    library = Logic.acquireLibrary(Qt.resolvedUrl("RadioLibrary.qml"), directory.stateDir);
+    library = Logic.acquireLibrary(Qt.resolvedUrl("SurfLibrary.qml"), directory.stateDir);
     if (opened && library) library.ensureLoaded();
   }
   Component.onDestruction: Logic.releaseLibrary(library)
@@ -128,6 +132,9 @@ Panel {
       root.bar.shell.updateEntryInline(root.moduleName, entry);
   }
 
+  function toggleSurf() { persistSettings({ surfEnabled: !surfEnabled }); }
+  function toggleSurfSound() { persistSettings({ surfSound: !surfSound }); }
+
   function openGarden() {
     if (root.bar) root.bar.run("xdg-open 'https://radio.garden'");
   }
@@ -136,18 +143,31 @@ Panel {
     id: directory
     unknownStationName: strings.t("player.unknownStation")
     onStationsReady: function (iso, list, token, preview) {
-      if (!Logic.shouldAutoplay(token, root.intent, root.opened, preview, root.hoverPlay)) return;
+      if (!Logic.shouldAutoplay(token, root.intent, root.opened, preview, root.surfActive)) return;
       root.directoryIntent = 0;
       root.explicitIntent = 0;
-      if (list.length && (!preview || player.playingIso !== iso))
-        root.startStation(list[0], list, preview ? token : 0);
+      if (!list.length) return;
+      if (preview) {
+        if (player.playingIso !== iso) root.surfStation(list[0], list, token);
+      } else root.startStation(list[0], list);
     }
+  }
+
+  Surf {
+    id: surf
+    panelOpen: root.opened
+    surfEnabled: root.surfEnabled
+    soundEnabled: root.surfSound
+    muted: player.muted
+    volume: root.volume
+    audioDevice: player.session ? player.session.audioDevice : null
   }
 
   RadioPlayer {
     id: player
-    volume: root.volume
-    allowedPreview: root.opened && root.hoverPlay && root.hoverTarget !== "" ? root.intent : 0
+    volume: root.volume * surf.gain
+    onPlayingChanged: if (playing) surf.streamPlaying()
+    onPlaybackFailedChanged: if (playbackFailed) surf.resetFade()
     onStreamStarted: function (station) {
       if (root.library) root.library.recordStation(station);
       directory.reportClick(station);
@@ -162,7 +182,7 @@ Panel {
     title: station ? station.name : ""
     artist: Model.stationLabel(station)
     artUrl: station ? station.favicon : ""
-    volume: player.muted ? 0 : player.volume
+    volume: player.muted ? 0 : root.volume
     canNext: root.canNext
     canPrevious: root.canPrevious
     onPlayRequested: root.resumePlayback()
@@ -175,7 +195,7 @@ Panel {
   }
 
   function clearIntent() {
-    player.cancelPendingPreview(intent);
+    surf.cancelPendingSwitch();
     hoverTimer.stop();
     hoverTarget = "";
     pendingPreview = null;
@@ -191,7 +211,9 @@ Panel {
   }
 
   function stopPlayback() {
+    surf.armed = false;
     clearIntent();
+    surf.resetFade();
     directory.cancelRequest("click");
     heldStation = null;
     heldQueue = [];
@@ -201,9 +223,11 @@ Panel {
 
   function pausePlayback() {
     if (!player.playing && !player.buffering) return;
+    surf.armed = false;
     heldQueue = player.queue;
     heldStation = player.currentStation;
     clearIntent();
+    surf.resetFade();
     player.stop();
   }
 
@@ -211,9 +235,15 @@ Panel {
     if (player.playing || player.buffering) return;
     if (heldStation) playStation(heldStation, heldQueue, true);
     else if (directory.stations.length) playStation(directory.stations[0], directory.stations);
+    else resumeLastStation();
   }
 
   function resumeLastStation() {
+    if (player.playing || player.buffering) return;
+    if (heldStation) {
+      playStation(heldStation, heldQueue, true);
+      return;
+    }
     if (!library) return;
     clearIntent();
     const token = intent;
@@ -231,14 +261,14 @@ Panel {
     onTriggered: {
       const preview = root.pendingPreview;
       root.pendingPreview = null;
-      if (!preview || !Logic.shouldAutoplay(preview.token, root.intent, root.opened, true, root.hoverPlay)) return;
-      if (preview.station) root.startStation(preview.station, directory.stations, preview.token);
+      if (!preview || !Logic.shouldAutoplay(preview.token, root.intent, root.opened, true, root.surfActive)) return;
+      if (preview.station) root.surfStation(preview.station, preview.queue, preview.token);
       else root.selectCountry(preview.iso, preview.name, true);
     }
   }
 
   function preview(key, target) {
-    if (!opened || !hoverPlay || explicitIntent || hoverTarget === key) return;
+    if (!surfActive || explicitIntent || resumeIntent || hoverTarget === key) return;
     clearIntent();
     hoverTarget = key;
     target.token = intent;
@@ -256,18 +286,34 @@ Panel {
     directory.selectCountry(iso, name, intent, hover);
   }
 
-  function startStation(station, queue, preview, continueHistory) {
-    if (!station || !Logic.streamUrl(station.url)) return;
+  function tuneStation(station, queue, continueHistory) {
     if (!continueHistory) previousQueue = null;
     if (library) library.ensureLoaded();
-    player.play(station, queue, preview);
+    player.play(station, queue, 0);
     heldStation = null;
     heldQueue = [];
   }
 
+  function startStation(station, queue, continueHistory) {
+    if (!station || !Logic.streamUrl(station.url)) return;
+    surf.resetFade();
+    surf.arm();
+    tuneStation(station, queue, continueHistory);
+  }
+
+  function surfStation(station, queue, token) {
+    if (!Logic.shouldAutoplay(token, intent, opened, true, surfActive)
+        || !station || !Logic.streamUrl(station.url)) return;
+    if ((player.playing || player.buffering) && player.currentStation.uuid === station.uuid) return;
+    surf.switchStation(function () {
+      if (library) library.dismissSurfHint();
+      tuneStation(station, queue, false);
+    }, player.playing);
+  }
+
   function playStation(station, queue, continueHistory) {
     clearIntent();
-    startStation(station, queue, 0, continueHistory);
+    startStation(station, queue, continueHistory);
   }
 
   function toggleFavorite(station) { if (library) library.toggleFavorite(station); }
@@ -283,14 +329,18 @@ Panel {
 
   function playNext() {
     if (nextStation) playStation(nextStation, playbackQueue);
-    else playRandom();
+    else button.playRandomFromBar();
   }
 
   function playPrevious() {
     if (!library) return;
+    clearIntent();
     const token = intent;
+    resumeIntent = token;
     library.whenLoaded(function () {
-      if (!root || token !== root.intent || !root.previousStation) return;
+      if (!root || !Logic.isCurrent(token, root.resumeIntent)) return;
+      root.resumeIntent = 0;
+      if (!root.previousStation) return;
       if (!root.previousQueue) root.previousQueue = root.recents;
       root.playStation(root.previousStation, root.previousQueue, true);
     });
@@ -324,9 +374,21 @@ Panel {
     function hide(): void { root.close(); }
     function toggle(): void { root.toggle(); }
     function stop(): void { root.stopPlayback(); }
+    function play(): void { root.resumeLastStation(); }
+    function playPause(): void {
+      if (player.playing || player.buffering) root.pausePlayback();
+      else if (root.canStop) root.stopPlayback();
+      else root.resumeLastStation();
+    }
+    function next(): void { root.playNext(); }
+    function previous(): void { root.playPrevious(); }
+    function random(): void { button.playRandomFromBar(); }
+    function surf(): void { root.toggleSurf(); }
     function status(): string {
       return JSON.stringify({
-        hoverPlay: root.hoverPlay,
+        surfEnabled: root.surfEnabled,
+        surfArmed: root.surfArmed,
+        surfSound: root.surfSound,
         playing: player.playing,
         buffering: player.buffering,
         selected: directory.selectedName,
@@ -513,7 +575,11 @@ Panel {
     canStop: root.canStop
     muted: player.muted
     volume: root.volume
-    hoverPlay: root.hoverPlay
+    surfEnabled: root.surfEnabled
+    surfActive: root.surfActive
+    surfSound: root.surfSound
+    showSurfHint: root.showSurfHint
+    surfDwellKey: root.pendingPreview ? root.hoverTarget : ""
     statusText: root.statusText
     countryError: directory.countryError ? strings.t(directory.countryError) : ""
     stationError: directory.stationError ? strings.t(directory.stationError) : ""
@@ -535,10 +601,11 @@ Panel {
       root.clearIntent();
       directory.reload();
     }
-    onHoverPlayToggled: root.persistSettings({ hoverPlay: !root.hoverPlay })
+    onSurfToggled: root.toggleSurf()
+    onSurfSoundToggled: root.toggleSurfSound()
     onCountryHovered: function (key, iso, name) { root.preview(key, { iso: iso, name: name }); }
     onCountrySelected: function (iso, name) { root.selectCountry(iso, name, false); }
-    onStationHovered: function (key, station) { root.preview(key, { station: station }); }
+    onStationHovered: function (key, station, queue) { root.preview(key, { station: station, queue: queue }); }
     onHoverExited: function (key) { root.cancelHover(key); }
     onStationActivated: function (station) { root.activateStation(station, panel.stationRows); }
     onFavoriteToggled: function (station) { root.toggleFavorite(station); }
@@ -546,7 +613,7 @@ Panel {
     onRetryRequested: root.retryPlayback()
     onNextRequested: root.playNext()
     onPreviousRequested: root.playPrevious()
-    onRandomRequested: root.playRandom()
+    onRandomRequested: button.playRandomFromBar()
     onPlayToggleRequested: function (useFirstStation) { root.togglePlayback(useFirstStation); }
     onMuteToggled: player.muted = !player.muted
     onVolumeMoved: function (v) {

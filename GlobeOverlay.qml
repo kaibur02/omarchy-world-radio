@@ -122,7 +122,7 @@ Canvas {
 
     const reticle = hoverPosition || hoveredMarker;
     if (hoveredIso !== "" && reticle) {
-      const size = hoveredMarker ? Math.max(10, hoveredMarker.radius + 4.5) : 10;
+      const size = 12;
       circle(ctx, reticle, size);
       ctx.strokeStyle = Commons.Util.alpha(accent, 0.55);
       ctx.lineWidth = 1.2;

@@ -16,6 +16,10 @@ Item {
   property string playingIso: ""
   property bool popupOpen: false
   property bool surfActive: false
+  property string surfDwellKey: ""
+  property string tuningText: ""
+  readonly property string tuningName: surfDwellKey !== "" && surfDwellKey === globe.hoveredKey
+    ? globe.hoveredPoint.name : ""
   property bool autoSpin: false
   property bool showTerminator: false
   property string title: ""
@@ -24,6 +28,7 @@ Item {
   property var tips: ({})
 
   signal countryHovered(string key, string iso, string name)
+  signal stationHovered(string key, string uuid)
   signal countrySelected(string iso, string name)
   signal hoverExited(string key)
   signal interacted()
@@ -63,14 +68,18 @@ Item {
     selectedIso: root.selectedIso
     playingIso: root.playingIso
     surfActive: root.surfActive
+    surfDwellKey: root.surfDwellKey
     autoSpin: root.autoSpin
     showTerminator: root.showTerminator
     property string previewKey: ""
-    onHoveredIsoChanged: {
+    onHoveredKeyChanged: {
       if (previewKey) root.hoverExited(previewKey);
-      previewKey = hoveredIso ? "globe:" + hoveredIso : "";
+      previewKey = hoveredKey;
     }
-    onPointHovered: function (p) { root.countryHovered(previewKey, p.iso, p.name); }
+    onPointHovered: function (p) {
+      if (p.uuid) root.stationHovered(hoveredKey, p.uuid);
+      else root.countryHovered(hoveredKey, p.iso, p.name);
+    }
     onPointSelected: function (p) { root.countrySelected(p.iso, p.name); }
     TapHandler {
       gesturePolicy: TapHandler.DragThreshold
@@ -108,6 +117,30 @@ Item {
       textFormat: Text.PlainText
       text: root.formatCoordinates(globe.centerLat, globe.centerLon)
       color: Util.alpha(root.fg, 0.55)
+      font.family: Style.font.family
+      font.pixelSize: Style.font.caption
+    }
+  }
+
+  Rectangle {
+    visible: root.tuningText !== ""
+    anchors.horizontalCenter: parent.horizontalCenter
+    anchors.bottom: parent.bottom
+    anchors.bottomMargin: Style.space(36)
+    width: label.width + Style.space(18)
+    height: label.implicitHeight + Style.space(8)
+    radius: Style.cornerRadius
+    color: Util.alpha(Commons.Color.popups.background, 0.88)
+    border.color: Util.alpha(Commons.Color.accent, 0.65)
+
+    Text {
+      id: label
+      anchors.centerIn: parent
+      width: Math.min(implicitWidth, Math.max(0, root.width - Style.space(40)))
+      textFormat: Text.PlainText
+      text: root.tuningText
+      color: root.fg
+      elide: Text.ElideRight
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
     }

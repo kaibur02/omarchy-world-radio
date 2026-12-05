@@ -29,7 +29,10 @@
     "allowMultiple": false,
     "defaultSection": "center",
     "defaults": {
-      "hoverPlay": true,
+      "surfEnabled": true,
+      "surfSound": false,
+      "autoSpin": false,
+      "showTerminator": false,
       "volume": 0.8
     }
   }

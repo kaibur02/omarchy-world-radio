@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Commons as Commons
 import "radio" as Radio
 
 Radio.Widget {
@@ -32,7 +33,6 @@ Radio.Widget {
     station("a8", "Hessen Beats", "Frankfurt", "MP3", 256, 50.11, 8.68),
     station("a9", "Ruhr Rock", "Essen", "MP3", 128, 51.46, 7.01)
   ]
-  hoverPlay: false
 
   // Which panel state to render: default, playing, favorites, countries,
   // error, zoomed.
@@ -53,6 +53,30 @@ Radio.Widget {
     const list = root.stations
     const playingStation = list[1]
     if (root.fixture === "default") return
+    if (root.fixture === "surf-off") {
+      root.settings = { hoverPlay: false }
+      if (root.surfEnabled) console.error("SMOKE_ERROR: legacy Surf setting was ignored")
+      return
+    }
+    if (root.fixture === "surf-live") {
+      const surf = root.children.find(item => "pendingSwitch" in item)
+      if (!surf || !root.surfEnabled || root.surfArmed || panel.surfActive) {
+        console.error("SMOKE_ERROR: Surf did not start ready")
+        return
+      }
+      root.preview("globe:DE", { iso: "DE", name: "Germany" })
+      if (root.pendingPreview) console.error("SMOKE_ERROR: unarmed hover queued playback")
+      surf.arm()
+      if (!root.surfArmed || !panel.surfActive) console.error("SMOKE_ERROR: Surf did not arm")
+      root.preview("globe:DE", { iso: "DE", name: "Germany" })
+      if (panel.surfDwellKey !== "globe:DE") console.error("SMOKE_ERROR: dwell did not start")
+      root.cancelHover("globe:DE")
+      if (root.pendingPreview || panel.surfDwellKey) console.error("SMOKE_ERROR: dwell did not cancel")
+      panel.showSurfHint = true
+      checkSurfFade(surf)
+      checkSurfStorage()
+      return
+    }
     if (root.fixture === "countries") {
       panel.tabIndex = 1
       return
@@ -79,6 +103,64 @@ Radio.Widget {
       panel.canPrevious = true
       panel.playbackFailed = true
       panel.playbackError = "Stream unreachable."
+    }
+  }
+
+  function checkSurfFade(surf) {
+    let cancelled = false
+    surf.switchStation(() => { cancelled = true }, true)
+    surf.cancelPendingSwitch()
+    if (cancelled && Commons.Style.duration(80) > 0)
+      console.error("SMOKE_ERROR: cancelled Surf fade committed")
+    surf.resetFade()
+    surf.switchStation(() => {
+      if (surf.gain !== 0 || !surf.awaitingStream)
+        console.error("SMOKE_ERROR: Surf stream started at nonzero gain")
+      surf.streamPlaying()
+      fadeCheck.surf = surf
+      fadeCheck.start()
+    }, true)
+  }
+
+  Timer {
+    id: fadeCheck
+    property var surf
+    interval: 450
+    onTriggered: {
+      if (surf.awaitingStream || surf.gain !== 1)
+        console.error("SMOKE_ERROR: Surf gain did not recover")
+      root.stopPlayback()
+      if (root.surfArmed) console.error("SMOKE_ERROR: stop left Surf armed")
+      surf.arm()
+      root.close()
+      if (root.surfArmed) console.error("SMOKE_ERROR: close left Surf armed")
+    }
+  }
+
+  Component {
+    id: surfStore
+    Radio.SurfLibrary { stateDir: Quickshell.env("WORLD_RADIO_SURF_STATE_DIR") }
+  }
+
+  function checkSurfStorage() {
+    const store = surfStore.createObject(root)
+    store.whenLoaded(() => {
+      store.dismissSurfHint()
+      const reader = surfStore.createObject(root)
+      reader.whenLoaded(() => {
+        hintCheck.reader = reader
+        hintCheck.start()
+      })
+    })
+  }
+
+  Timer {
+    id: hintCheck
+    property var reader
+    interval: 40
+    onTriggered: {
+      if (!reader.surfHintReady || !reader.surfHintDismissed)
+        console.error("SMOKE_ERROR: Surf hint dismissal did not round-trip")
     }
   }
 
@@ -159,6 +241,8 @@ Radio.Widget {
     interval: 100
     onTriggered: {
       const panel = settle.panel
+      if (Quickshell.env("WORLD_RADIO_KEYS") === "s" && panel.surfEnabled)
+        console.error("SMOKE_ERROR: S did not toggle Surf")
       const origin = panel.cardOrigin
       const geometry = Math.round(origin.x) + "," + Math.round(origin.y) + " "
         + Math.round(panel.contentWidth) + "x" + Math.round(panel.contentHeight)

@@ -20,6 +20,10 @@ Item {
   property bool showTerminator: false
   property bool popupOpen: true
   property bool surfActive: false
+  property string surfDwellKey: ""
+  property var hoveredPoint: null
+  readonly property string hoveredKey: !hoveredPoint ? ""
+    : hoveredPoint.uuid ? "globe:station:" + hoveredPoint.uuid : "globe:" + hoveredPoint.iso
 
   // Kept for callers of the original globe. Motion is now owned here.
   property bool spinning: false
@@ -72,9 +76,12 @@ Item {
   }
   onAutoSpinChanged: if (autoSpin) noteInteraction()
   onShowTerminatorChanged: updateSun()
-  onSurfActiveChanged: if (!surfActive) {
+  onSurfActiveChanged: clearHover()
+  onSurfDwellKeyChanged: {
     dwellAnimation.stop();
     dwellProgress = 0;
+    if (surfActive && motionAllowed && surfDwellKey !== "" && surfDwellKey === hoveredKey)
+      dwellAnimation.start();
   }
   onFlightProgressChanged: {
     if (!flightEnd) return;
@@ -118,14 +125,15 @@ Item {
     return markers;
   }
 
-  function pointAt(px, py) {
+  function pointAt(px, py, includeStations) {
     const x = px - width / 2;
     const y = py - height / 2;
     if (x * x + y * y > view.radius * view.radius) return null;
 
     let closest = null;
     let bestDistance = Infinity;
-    for (const marker of countryMarkers) {
+    const markers = includeStations ? stationMarkers.concat(countryMarkers) : countryMarkers;
+    for (const marker of markers) {
       const distance = Math.hypot(marker.x - x, marker.y - y);
       if (distance <= marker.radius + 4 && distance < bestDistance) {
         bestDistance = distance;
@@ -146,20 +154,18 @@ Item {
     dwellProgress = 0;
     hoverPosition = null;
     hoveredIso = "";
+    hoveredPoint = null;
   }
 
   function moveHover(x, y) {
-    const hit = pointAt(x, y);
-    const iso = hit ? hit.iso : "";
+    const hit = pointAt(x, y, surfActive);
     hoverPosition = hit ? Qt.point(x - width / 2, y - height / 2) : null;
-    if (iso === hoveredIso) return;
+    const last = hoveredPoint;
+    if (last === hit || (last && hit && (last.uuid || last.iso) === (hit.uuid || hit.iso))) return;
 
-    dwellAnimation.stop();
-    dwellProgress = 0;
-    hoveredIso = iso;
-    if (!hit) return;
-    if (surfActive && motionAllowed) dwellAnimation.start();
-    pointHovered(hit);
+    hoveredIso = hit ? hit.iso : "";
+    hoveredPoint = hit;
+    if (surfActive && hit) pointHovered(hit);
   }
 
   function rotate(dx, dy) {

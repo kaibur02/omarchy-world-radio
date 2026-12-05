@@ -30,7 +30,11 @@ KeyboardPanel {
   property bool muted: false
   property real volume: 0.8
   // ---- in: settings and status ----
-  property bool hoverPlay: true
+  property bool surfEnabled: true
+  property bool surfActive: false
+  property bool surfSound: false
+  property bool showSurfHint: false
+  property string surfDwellKey: ""
   property string statusText: ""
   property string countryError: ""
   property string stationError: ""
@@ -55,10 +59,11 @@ KeyboardPanel {
   signal closeRequested()
   signal switchPanelRequested(int direction)
   signal reloadRequested()
-  signal hoverPlayToggled()
+  signal surfToggled()
+  signal surfSoundToggled()
   signal countryHovered(string key, string iso, string name)
   signal countrySelected(string iso, string name)
-  signal stationHovered(string key, var station)
+  signal stationHovered(string key, var station, var queue)
   signal hoverExited(string key)
   // Kept for the existing wiring: a click on a station of the selected
   // country. The glue should move to stationActivated, which covers every tab.
@@ -120,7 +125,7 @@ KeyboardPanel {
       if (!s) continue;
       var lat = Number(s.geo_lat), lon = Number(s.geo_long);
       if (!isFinite(lat) || !isFinite(lon) || (lat === 0 && lon === 0)) continue;
-      out.push({ uuid: s.uuid, name: s.name, lat: lat, lon: lon, count: 1 });
+      out.push({ uuid: s.uuid, iso: s.countrycode, name: s.name, lat: lat, lon: lon, count: 1 });
     }
     return out;
   }
@@ -363,7 +368,7 @@ KeyboardPanel {
       else if (t === "f" || t === "F") root.toggleFavoriteAtCursor();
       else if (t === "r") root.randomRequested();
       else if (t === "R") root.reloadRequested();
-      else if (t === "s" || t === "S") root.hoverPlayToggled();
+      else if (t === "s" || t === "S") root.surfToggled();
       else if (t === "m" || t === "M") root.muteToggled();
       else if (t === "+" || t === "=") root.stepVolume(0.05);
       else if (t === "-" || t === "_") root.stepVolume(-0.05);
@@ -425,9 +430,16 @@ KeyboardPanel {
         showTerminator: root.showTerminator
         title: strings.t("panel.title")
         subtitle: root.placeLine
-        hint: strings.t("globe.hint")
+        surfActive: root.surfActive
+        surfDwellKey: root.surfDwellKey
+        hint: strings.t(root.showSurfHint ? "surf.hint" : "globe.hint")
+        tuningText: globeCard.tuningName ? strings.t("surf.tuning").arg(globeCard.tuningName) : ""
         tips: root.tips
         onCountryHovered: function (key, iso, name) { root.countryHovered(key, iso, name); }
+        onStationHovered: function (key, uuid) {
+          const station = root.stations.find(item => item.uuid === uuid);
+          if (station) root.stationHovered(key, station, root.stations);
+        }
         onCountrySelected: function (iso, name) { root.chooseCountry(iso, name); }
         onHoverExited: function (key) { root.hoverExited(key); }
         onInteracted: root.focusKeys()
@@ -460,17 +472,39 @@ KeyboardPanel {
           height: Style.space(32)
 
           Button {
-            id: hoverPill
+            id: surfPill
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            iconText: Glyph.radio
-            text: strings.t(root.hoverPlay ? "panel.hoverOn" : "panel.hoverOff")
+            iconText: root.surfActive ? "\u2007" : ""
+            text: strings.t(!root.surfEnabled ? "surf.off" : root.surfActive ? "surf.live" : "surf.ready")
             fontSize: Style.font.caption
             iconSize: Style.font.bodySmall
             bordered: true
-            selected: root.hoverPlay
-            tooltipText: strings.t("panel.hoverTip")
-            onClicked: root.hoverPlayToggled()
+            selected: root.surfActive
+            tooltipText: strings.t(!root.surfEnabled ? "surf.offTip" : root.surfActive ? "surf.liveTip" : "surf.readyTip")
+              .arg(strings.t(root.surfSound ? "surf.muteTip" : "surf.soundTip"))
+            onClicked: root.surfToggled()
+            onRightClicked: root.surfSoundToggled()
+
+            Rectangle {
+              visible: root.surfActive
+              anchors.left: parent.left
+              anchors.leftMargin: surfPill.horizontalPadding + 2
+              anchors.verticalCenter: parent.verticalCenter
+              width: 6
+              height: 6
+              radius: 3
+              color: Commons.Color.accent
+            }
+
+            SequentialAnimation on opacity {
+              running: root.open && root.surfActive && root.buffering && Style.duration(1) > 0
+              loops: Animation.Infinite
+              alwaysRunToEnd: false
+              NumberAnimation { to: 0.65; duration: Style.duration(180); easing.type: Easing.OutCubic }
+              NumberAnimation { to: 1; duration: Style.duration(220); easing.type: Easing.OutCubic }
+              onStopped: surfPill.opacity = 1
+            }
           }
           Row {
             anchors.right: parent.right
@@ -532,11 +566,50 @@ KeyboardPanel {
           onStationActivated: function (station) { root.activateStation(station); root.focusKeys(); }
           onFavoriteToggled: function (station) { root.favoriteToggled(station); root.focusKeys(); }
           onCountryChosen: function (iso, name) { root.chooseCountry(iso, name); }
-          onStationHovered: function (key, station) { root.stationHovered(key, station); }
-          onCountryHovered: function (key, iso, name) { root.countryHovered(key, iso, name); }
+          onStationHovered: function (key, station) {
+            if (!wheelQuiet.running) root.stationHovered(key, station, root.stationRows);
+          }
+          onCountryHovered: function (key, iso, name) {
+            if (!wheelQuiet.running) root.countryHovered(key, iso, name);
+          }
           onHoverExited: function (key) { root.hoverExited(key); }
           onPointerTookCursor: root.keyboardCursor = false
           onReloadRequested: root.reloadRequested()
+
+          WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            blocking: false
+            onWheel: function (event) {
+              root.hoverExited("");
+              rail.stationMotion.reset();
+              rail.countryMotion.reset();
+              wheelQuiet.restart();
+              event.accepted = false;
+            }
+          }
+
+          Binding {
+            target: rail.stationMotion
+            property: "threshold"
+            value: Infinity
+            when: wheelQuiet.running
+          }
+
+          Binding {
+            target: rail.countryMotion
+            property: "threshold"
+            value: Infinity
+            when: wheelQuiet.running
+          }
+
+          Timer {
+            id: wheelQuiet
+            interval: 150
+            onTriggered: {
+              rail.stationMotion.reset();
+              rail.countryMotion.reset();
+            }
+          }
         }
 
         // ---- keyboard map ----
@@ -565,7 +638,7 @@ KeyboardPanel {
               model: [
                 ["/", "help.search"], ["Esc", "help.escape"], ["↑ ↓  j k", "help.move"],
                 ["Enter", "help.enter"], ["Space", "help.space"], ["F", "help.favorite"],
-                ["R", "help.random"], ["Shift+R", "help.reload"], ["S", "help.hover"],
+                ["R", "help.random"], ["Shift+R", "help.reload"], ["S", "help.surf"],
                 ["M", "help.mute"], ["+ −", "help.volume"], ["[ ]  Ctrl+←→", "help.tabs"],
                 ["Shift + ← ↑ → ↓", "help.rotate"], ["Tab", "help.panel"], ["?", "help.toggle"]
               ]
