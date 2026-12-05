@@ -7,6 +7,7 @@
 // flow through automatically. This file holds no colors.
 
 .pragma library
+.import "RadioLogic.js" as Logic
 
 var MIRRORS = [
   "https://de1.api.radio-browser.info",
@@ -123,23 +124,24 @@ function prettyCountry(name) {
 }
 
 // radio-browser station record -> slim {uuid,name,url,codec,bitrate,...}
-function cleanStation(s) {
-  s = s || {};
-  var url = String(s.url_resolved || s.url || "").trim();
-  // Force https where the host serves it; mixed http streams still play.
+function cleanStation(s, iso, fallbackName) {
+  if (!s) return null;
+  var uuid = Logic.stationId(s.stationuuid);
+  var url = Logic.streamUrl(s.url_resolved) || Logic.streamUrl(s.url);
+  if (!uuid || !url) return null;
   return {
-    uuid: String(s.stationuuid || ""),
-    name: String(s.name || "Unknown station").trim().slice(0, 80),
+    uuid: uuid,
+    name: Logic.boundedString(s.name, 80) || fallbackName,
     url: url,
-    codec: String(s.codec || "").toUpperCase(),
-    bitrate: Number(s.bitrate) || 0,
-    country: String(s.country || ""),
-    countrycode: String(s.countrycode || "").toUpperCase(),
-    state: String(s.state || ""),
-    language: String(s.language || "").split(",")[0].slice(0, 24),
-    votes: Number(s.votes) || 0,
-    clicks: Number(s.clickcount) || 0,
-    favicon: String(s.favicon || "")
+    codec: Logic.boundedString(s.codec, 16).toUpperCase(),
+    bitrate: Logic.count(s.bitrate, 100000),
+    country: Logic.boundedString(s.country, 120),
+    countrycode: Logic.countryIso(s.countrycode) || iso,
+    state: Logic.boundedString(s.state, 80),
+    language: Logic.boundedString(typeof s.language === "string" ? s.language.split(",", 1)[0] : "", 24),
+    votes: Logic.count(s.votes, 1000000000),
+    clicks: Logic.count(s.clickcount, 1000000000),
+    favicon: Logic.streamUrl(s.favicon)
   };
 }
 
@@ -162,8 +164,8 @@ function countriesUrl(base) {
   return base + "/json/countries";
 }
 
-function stationsByCountryUrl(base, countryName, limit) {
-  return base + "/json/stations/bycountry/" + encodeURIComponent(countryName)
+function stationsByCountryUrl(base, iso, limit) {
+  return base + "/json/stations/bycountrycodeexact/" + encodeURIComponent(iso)
     + "?order=clickcount&reverse=true&limit=" + (limit || 30) + "&hidebroken=true";
 }
 

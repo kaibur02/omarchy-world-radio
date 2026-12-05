@@ -24,28 +24,41 @@ KeyboardPanel {
   property string nowPlayingText: ""
   property bool playing: false
   property bool buffering: false
+  property bool canStop: false
   property bool muted: false
   property real volume: 0.8
   // ---- in: settings and status ----
   property bool hoverPlay: true
   property string statusText: ""
-  property string errorText: ""
+  property string countryError: ""
+  property string stationError: ""
+  property string playbackError: ""
+  property bool hasNextStation: false
 
   // ---- out ----
   signal closeRequested()
   signal switchPanelRequested(int direction)
   signal reloadRequested()
   signal hoverPlayToggled()
-  signal countryHovered(string iso, string name)
+  signal countryHovered(string key, string iso, string name)
   signal countrySelected(string iso, string name)
-  signal stationHovered(var station)
+  signal stationHovered(string key, var station)
+  signal hoverExited(string key)
   signal stationClicked(var station)
   // useFirstStation: also start the first listed station when nothing is current.
   signal playToggleRequested(bool useFirstStation)
+  signal retryRequested()
+  signal nextRequested()
   signal muteToggled()
   signal volumeMoved(real value)
   signal volumeReleased(real value)
   signal gardenRequested()
+
+  property Commons.Translations translations: Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  property PointerMoveGate countryMotion: PointerMoveGate { referenceItem: countryList }
+  property PointerMoveGate stationMotion: PointerMoveGate { referenceItem: stationList }
+  onFilteredCountriesChanged: if (countryMotion) countryMotion.reset();
+  onStationsChanged: if (stationMotion) stationMotion.reset();
 
   // ---- view state ----
   property string searchText: ""
@@ -107,10 +120,13 @@ KeyboardPanel {
         // ---- Hero ----
         PanelHero {
           width: parent.width
-          title: "WORLD RADIO"
-          meta: countries.length > 0
-            ? (countries.length + " countries · " + (playing ? ("LIVE · " + nowPlayingText) : (buffering ? "tuning…" : "hover the globe to tune in")))
-            : "loading the dial…"
+          title: strings.t("panel.title")
+          meta: {
+            const total = root.countries.length;
+            if (!total) return strings.t("panel.loadingDial");
+            const summary = root.playing || root.buffering ? root.statusText : strings.t("widget.hint");
+            return strings.tn("panel.summary", total).arg(Commons.I18n.formatNumber(total)).arg(summary);
+          }
           foreground: root.fg
           fontFamily: root.fontFamily
           iconComponent: Component {
@@ -120,14 +136,14 @@ KeyboardPanel {
               font.family: root.fontFamily
               font.pixelSize: Style.font.displayLarge
               verticalAlignment: Text.AlignVCenter
-              Behavior on color { ColorAnimation { duration: 240 } }
+              Behavior on color { ColorAnimation { duration: Style.duration(240); easing.type: Easing.OutCubic } }
             }
           }
           trailingControl: Component {
             Row {
               spacing: Style.space(8)
               Button {
-                text: root.hoverPlay ? "hover ▶ on" : "hover ▶ off"
+                text: strings.t(root.hoverPlay ? "panel.hoverOn" : "panel.hoverOff")
                 fontSize: Style.font.caption
                 bordered: true
                 selected: root.hoverPlay
@@ -137,14 +153,14 @@ KeyboardPanel {
                 text: "↻"
                 fontSize: Style.font.body
                 bordered: true
-                tooltipText: "Reload countries"
+                tooltipText: strings.t("panel.reload")
                 onClicked: root.reloadRequested()
               }
               Button {
                 text: "✕"
                 fontSize: Style.font.body
                 bordered: true
-                tooltipText: "Close"
+                tooltipText: strings.t("panel.close")
                 onClicked: root.closeRequested()
               }
             }
@@ -158,7 +174,9 @@ KeyboardPanel {
           TextField {
             id: searchField
             width: parent.width - countLabel.width - parent.spacing
-            placeholderText: "Search " + (countries.length > 0 ? countries.length : "…") + " countries…  ( / )"
+            placeholderText: root.countries.length
+              ? strings.tn("panel.searchCount", root.countries.length).arg(Commons.I18n.formatNumber(root.countries.length))
+              : strings.t("panel.search")
             text: root.searchText
             font.family: root.fontFamily
             onTextChanged: root.searchText = text
@@ -170,7 +188,7 @@ KeyboardPanel {
           Text {
             id: countLabel
             anchors.verticalCenter: parent.verticalCenter
-            text: filteredCountries.length + " found"
+            text: strings.t("panel.found").arg(Commons.I18n.formatNumber(root.filteredCountries.length))
             color: Util.alpha(root.fg, 0.6)
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -190,17 +208,27 @@ KeyboardPanel {
             color: Util.alpha(root.fg, 0.045)
             border.width: 1
             border.color: Util.alpha(Commons.Color.popups.border, 0.8)
-            Behavior on color { ColorAnimation { duration: 240 } }
+            Behavior on color { ColorAnimation { duration: Style.duration(240); easing.type: Easing.OutCubic } }
 
             Globe {
               id: globe
+              visible: root.open
               anchors.fill: parent
               anchors.margins: Style.space(6)
               points: root.globePoints
               selectedIso: root.selectedIso
               playingIso: root.playingIso
-              onPointHovered: function (p) { if (root.hoverPlay) root.countryHovered(p.iso, p.name); }
+              property string previewKey: ""
+              onHoveredIsoChanged: {
+                if (previewKey) root.hoverExited(previewKey);
+                previewKey = hoveredIso ? "globe:" + hoveredIso : "";
+              }
+              onPointHovered: function (p) { root.countryHovered(previewKey, p.iso, p.name); }
               onPointSelected: function (p) { root.countrySelected(p.iso, p.name); }
+              TapHandler {
+                gesturePolicy: TapHandler.DragThreshold
+                onPressedChanged: if (pressed && globe.previewKey) root.hoverExited(globe.previewKey);
+              }
             }
           }
 
@@ -212,7 +240,7 @@ KeyboardPanel {
             spacing: Style.space(8)
 
             PanelSectionHeader {
-              text: "COUNTRIES"
+              text: strings.t("panel.countries")
               foreground: root.fg
               fontFamily: root.fontFamily
             }
@@ -226,28 +254,28 @@ KeyboardPanel {
               clip: true
 
               Text {
-                visible: root.countries.length === 0 && !root.loadingCountries && root.errorText === ""
+                visible: root.countries.length === 0 && !root.loadingCountries && root.countryError === ""
                 anchors.centerIn: parent
                 text: "…"
                 color: Util.alpha(root.fg, 0.5)
                 font.family: root.fontFamily
               }
               Text {
-                visible: root.loadingCountries
+                visible: root.loadingCountries && root.countries.length === 0
                 anchors.centerIn: parent
-                text: "Loading countries…"
+                text: strings.t("directory.loading")
                 color: Util.alpha(root.fg, 0.6)
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
                 font.italic: true
               }
               Text {
-                visible: root.errorText !== "" && root.countries.length === 0
+                visible: root.countryError !== "" && root.countries.length === 0
                 anchors.centerIn: parent
-                width: parent.width - 24
+                width: parent.width - Style.space(24)
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: root.errorText
+                text: root.countryError
                 color: Commons.Color.urgent
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
@@ -257,6 +285,8 @@ KeyboardPanel {
                 anchors.fill: parent
                 anchors.margins: Style.space(4)
                 contentWidth: width
+                id: countryList
+                onMovementStarted: root.hoverExited("")
                 contentHeight: countryCol.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -277,7 +307,7 @@ KeyboardPanel {
                       color: modelData.iso === root.selectedIso
                         ? Style.selectedFillFor(root.fg, Commons.Color.accent)
                         : (rowHover.containsMouse ? Style.hoverFillFor(root.fg, Commons.Color.accent) : "transparent")
-                      Behavior on color { ColorAnimation { duration: 120 } }
+                      Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
                       Row {
                         anchors.left: parent.left
@@ -291,7 +321,7 @@ KeyboardPanel {
                           anchors.verticalCenter: parent.verticalCenter
                           color: modelData.iso === root.playingIso ? Commons.Color.accent
                             : (modelData.iso === root.selectedIso ? root.fg : Util.alpha(root.fg, 0.35))
-                          Behavior on color { ColorAnimation { duration: 200 } }
+                          Behavior on color { ColorAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
                         }
                         Text {
                           textFormat: Text.PlainText
@@ -304,7 +334,7 @@ KeyboardPanel {
                         }
                         Text {
                           id: countText
-                          text: modelData.count
+                          text: Commons.I18n.formatNumber(modelData.count)
                           color: Util.alpha(root.fg, 0.55)
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption
@@ -315,11 +345,18 @@ KeyboardPanel {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onContainsMouseChanged: {
-                          // Hover mode off: hover only highlights, selection
-                          // and playback are click-only.
-                          if (containsMouse && root.hoverPlay) root.countryHovered(modelData.iso, modelData.name);
+                        readonly property string hoverKey: "country:" + modelData.iso
+                        property bool hoverReported: false
+                        onPositionChanged: function (mouse) {
+                          if (pressed || countryList.moving || !countryMotion.moved(rowHover, mouse) || hoverReported) return;
+                          hoverReported = true;
+                          root.countryHovered(hoverKey, modelData.iso, modelData.name);
                         }
+                        onExited: {
+                          hoverReported = false;
+                          root.hoverExited(hoverKey);
+                        }
+                        onPressed: root.hoverExited(hoverKey)
                         onClicked: root.countrySelected(modelData.iso, modelData.name)
                       }
                     }
@@ -329,7 +366,9 @@ KeyboardPanel {
             }
 
             PanelSectionHeader {
-              text: (root.selectedName !== "" ? Model.prettyCountry(root.selectedName).toUpperCase() + " · " : "") + "LIVE STATIONS"
+              text: root.selectedName
+                ? strings.t("panel.countryStations").arg(Model.prettyCountry(root.selectedName).toUpperCase())
+                : strings.t("panel.stations")
               foreground: root.fg
               fontFamily: root.fontFamily
             }
@@ -345,7 +384,8 @@ KeyboardPanel {
               Text {
                 visible: root.loadingStations
                 anchors.centerIn: parent
-                text: "Tuning " + Model.prettyCountry(root.selectedName) + "…"
+                textFormat: Text.PlainText
+                text: strings.t("directory.loadingStations").arg(Model.prettyCountry(root.selectedName))
                 color: Util.alpha(root.fg, 0.6)
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
@@ -354,8 +394,12 @@ KeyboardPanel {
               Text {
                 visible: !root.loadingStations && root.stations.length === 0
                 anchors.centerIn: parent
-                text: "Hover a country to list its stations"
-                color: Util.alpha(root.fg, 0.5)
+                width: parent.width - Style.space(24)
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                text: root.stationError || strings.t("directory.stationsHint")
+                color: root.stationError ? Commons.Color.urgent : Util.alpha(root.fg, 0.5)
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
               }
@@ -364,6 +408,8 @@ KeyboardPanel {
                 anchors.fill: parent
                 anchors.margins: Style.space(4)
                 contentWidth: width
+                id: stationList
+                onMovementStarted: root.hoverExited("")
                 contentHeight: stationCol.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -383,7 +429,7 @@ KeyboardPanel {
                       color: (root.currentStation && modelData.uuid === root.currentStation.uuid)
                         ? Style.selectedFillFor(root.fg, Commons.Color.accent)
                         : (stHover.containsMouse ? Style.hoverFillFor(root.fg, Commons.Color.accent) : "transparent")
-                      Behavior on color { ColorAnimation { duration: 120 } }
+                      Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
                       Row {
                         anchors.left: parent.left
@@ -398,7 +444,7 @@ KeyboardPanel {
                           color: (root.currentStation && modelData.uuid === root.currentStation.uuid) ? Commons.Color.accent : Util.alpha(root.fg, 0.55)
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.body
-                          Behavior on color { ColorAnimation { duration: 200 } }
+                          Behavior on color { ColorAnimation { duration: Style.duration(200); easing.type: Easing.OutCubic } }
                         }
                         Column {
                           width: parent.width - Style.space(16) - Style.space(8)
@@ -428,9 +474,18 @@ KeyboardPanel {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onContainsMouseChanged: {
-                          if (containsMouse) root.stationHovered(modelData);
+                        readonly property string hoverKey: "station:" + modelData.uuid
+                        property bool hoverReported: false
+                        onPositionChanged: function (mouse) {
+                          if (pressed || stationList.moving || !stationMotion.moved(stHover, mouse) || hoverReported) return;
+                          hoverReported = true;
+                          root.stationHovered(hoverKey, modelData);
                         }
+                        onExited: {
+                          hoverReported = false;
+                          root.hoverExited(hoverKey);
+                        }
+                        onPressed: root.hoverExited(hoverKey)
                         onClicked: root.stationClicked(modelData)
                       }
                     }
@@ -444,25 +499,41 @@ KeyboardPanel {
         // ---- Now playing footer ----
         PanelSeparator { foreground: root.fg }
         Row {
+          visible: root.playbackError !== ""
+          spacing: Style.space(8)
+          Button {
+            text: strings.t("player.retry")
+            bordered: true
+            onClicked: root.retryRequested()
+          }
+          Button {
+            text: strings.t("player.next")
+            bordered: true
+            enabled: root.hasNextStation
+            onClicked: root.nextRequested()
+          }
+        }
+        Row {
           width: parent.width
           spacing: Style.space(10)
 
           Button {
-            text: root.playing ? "⏹" : "▶"
+            id: transport
+            text: root.canStop ? "⏹" : "▶"
             fontSize: Style.font.title
             bordered: true
-            tooltipText: root.playing ? "Stop" : "Play"
+            tooltipText: strings.t(root.canStop ? "player.stop" : "player.play")
             anchors.verticalCenter: parent.verticalCenter
             onClicked: root.playToggleRequested(true)
           }
           Column {
-            width: parent.width - Style.space(44) * 3 - Style.space(120) - 40
+            width: Math.max(0, parent.width - transport.width - mute.width - volSlider.width - garden.width - parent.spacing * 4)
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
             Text {
               textFormat: Text.PlainText
               width: parent.width
-              text: root.buffering ? ("Tuning… " + (root.currentStation ? root.currentStation.name : "")) : root.nowPlayingText
+              text: root.buffering ? root.statusText : root.nowPlayingText
               color: root.fg
               font.family: root.fontFamily
               font.pixelSize: Style.font.body
@@ -472,18 +543,19 @@ KeyboardPanel {
             Text {
               textFormat: Text.PlainText
               width: parent.width
-              text: root.errorText !== "" ? root.errorText : root.statusText
-              color: root.errorText !== "" ? Commons.Color.urgent : Util.alpha(root.fg, 0.6)
+              text: root.playbackError || root.countryError || (root.buffering ? "" : root.statusText)
+              color: root.playbackError || root.countryError ? Commons.Color.urgent : Util.alpha(root.fg, 0.6)
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               elide: Text.ElideRight
             }
           }
           Button {
+            id: mute
             text: root.muted ? "󰝟" : "󰕾"
             fontSize: Style.font.title
             bordered: false
-            tooltipText: root.muted ? "Unmute" : "Mute"
+            tooltipText: strings.t(root.muted ? "player.unmute" : "player.mute")
             anchors.verticalCenter: parent.verticalCenter
             onClicked: root.muteToggled()
           }
@@ -497,10 +569,11 @@ KeyboardPanel {
             onReleased: function (v) { root.volumeReleased(v); }
           }
           Button {
-            text: "garden ↗"
+            id: garden
+            text: strings.t("panel.garden")
             fontSize: Style.font.caption
             bordered: true
-            tooltipText: "Open radio.garden in browser"
+            tooltipText: strings.t("panel.openGarden")
             anchors.verticalCenter: parent.verticalCenter
             onClicked: root.gardenRequested()
           }

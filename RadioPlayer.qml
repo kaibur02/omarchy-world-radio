@@ -1,178 +1,208 @@
 import QtQuick
 import Quickshell.Services.Pipewire
 import QtMultimedia
-import "Model.js" as Model
+import "RadioLogic.js" as Logic
 
-// Playback: MediaPlayer + AudioOutput that follows the system default sink,
-// the current station, and the play / stop / advance-on-failure intent.
-// Knows nothing about the directory: the owner feeds it `queue` (the list to
-// advance through) and `volume`, and listens to the signals.
+// Each tune owns its media object so callbacks from a stopped stream cannot
+// alter a newer session. Audio device discovery exists only during playback.
 Item {
   id: root
   visible: false
 
-  // ---- in ----
-  property var queue: []              // stations to advance through on failure
-  property real volume: 0.8           // 0..1, applied unless muted
-
-  // ---- state ----
+  property real volume: 0.8
+  property int allowedPreview: 0
   property var currentStation: null
   property string currentUrl: ""
+  property var queue: []
+  property int previewIntent: 0
+  property int attempts: 0
+  property var session: null
+  property bool reported: false
   property bool playing: false
   property bool buffering: false
   property bool muted: false
+  property string errorKey: ""
+  property string statusKey: ""
 
-  readonly property string playingIso: currentStation ? String(currentStation.countrycode || "") : ""
-  readonly property string nowPlayingText: currentStation
-    ? (currentStation.name + "  ·  " + Model.stationLabel(currentStation)) : "Nothing playing"
-
-  // ---- out ----
-  // The stream reached the playing state for `station`.
+  readonly property string playingIso: (playing || buffering) && currentStation ? currentStation.countrycode : ""
+  readonly property var nextStation: Logic.nextStation(queue, currentStation)
   signal streamStarted(var station)
-  // One-line status and error for the UI. An empty error clears it.
-  signal statusMessage(string text)
-  signal errorMessage(string text)
 
-  // Qt's PipeWire backend resolves the "default" output once, when the
-  // AudioOutput opens its stream, and pins node.target to that node — so a
-  // live stream never follows later default-device changes on its own. Read
-  // the live default sink from Quickshell (Pipewire.defaultAudioSink, the
-  // same source the omarchy audio panel uses), bind AudioOutput.device to
-  // it, and re-open the stream when it changes so the radio follows the
-  // system default like every other app.
-  MediaDevices { id: mediaDevices }
-
-  readonly property var pwDefaultSink: Pipewire.defaultAudioSink
-
-  readonly property var defaultOutDevice: {
-    var ds = pwDefaultSink;
-    if (!ds) return null;
-    var outs = mediaDevices.audioOutputs;
-    var i;
-    // Match the PipeWire node name first: it is unique, where the friendly
-    // description is not (identical devices, and DSP filter nodes that
-    // PipeWire also lists as outputs, can share one).
-    var wantName = String(ds.name || "");
-    if (wantName !== "")
-      for (i = 0; i < outs.length; i++)
-        if (String(outs[i].id || "") === wantName) return outs[i];
-    var wantDesc = String(ds.description || "");
-    if (wantDesc !== "")
-      for (i = 0; i < outs.length; i++)
-        if (String(outs[i].description || "") === wantDesc) return outs[i];
-    // Unknown device: fall back to letting Qt pick, which is the behaviour
-    // from before this fix rather than a broken one.
-    return null;
+  Timer {
+    id: stallTimer
+    interval: 12000
+    onTriggered: if (root.session) root.session.fail("player.stalled")
   }
 
-  // Stable identity of the resolved device, so a retarget only fires when the
-  // device really changes and not on every audioOutputs refresh.
-  readonly property string defaultOutKey: {
-    var d = root.defaultOutDevice;
-    return d ? (String(d.id || "") + "|" + String(d.description || "")) : "";
-  }
-
-  // Re-open a live stream so a new default device takes effect. Debounced
-  // because a device change (a Bluetooth speaker connecting, say) updates the
-  // default sink and the output list a beat apart, and both of those land
-  // here — one restart per change, after everything has settled.
   Timer {
     id: retargetTimer
     interval: 350
     onTriggered: {
-      if (!(root.playing || root.buffering) || root.currentUrl === "") return;
-      var url = root.currentUrl;
-      media.stop();
-      media.source = "";
-      media.source = url;
-      media.play();
-    }
-  }
-  onPwDefaultSinkChanged: retargetTimer.restart()
-  onDefaultOutKeyChanged: retargetTimer.restart()
-
-  MediaPlayer {
-    id: media
-    audioOutput: AudioOutput {
-      id: audioOut
-      // Never assign null here: before Pipewire is ready there is no resolved
-      // device yet, and handing QAudioDevice a null logs a warning on every
-      // shell start. MediaDevices' own default is a valid stand-in until then.
-      device: root.defaultOutDevice !== null
-        ? root.defaultOutDevice
-        : mediaDevices.defaultAudioOutput
-      volume: root.muted ? 0 : root.volume
-    }
-    onPlaybackStateChanged: {
-      root.playing = playbackState === MediaPlayer.PlayingState;
-      if (playbackState === MediaPlayer.PlayingState) {
-        root.buffering = false;
-        root.errorMessage("");
-        root.statusMessage("Live · " + root.nowPlayingText);
-        root.streamStarted(root.currentStation);
-      } else if (playbackState === MediaPlayer.StoppedState && root.currentUrl !== "") {
-        // Stopped with a URL set means buffering/handover, not a user stop.
-      }
-    }
-    onMediaStatusChanged: {
-      if (mediaStatus === MediaPlayer.LoadingMedia || mediaStatus === MediaPlayer.BufferingMedia
-          || mediaStatus === MediaPlayer.StalledMedia) {
-        root.buffering = true;
-        root.statusMessage("Tuning… " + (root.currentStation ? root.currentStation.name : ""));
-      } else if (mediaStatus === MediaPlayer.BufferedMedia || mediaStatus === MediaPlayer.LoadedMedia) {
-        root.buffering = false;
-      } else if (mediaStatus === MediaPlayer.InvalidMedia) {
-        root.buffering = false;
-        root.failStream("Stream unreachable — trying next station");
-      } else if (mediaStatus === MediaPlayer.EndOfMedia) {
-        root.failStream("Stream ended — trying next station");
-      }
-    }
-    onErrorOccurred: function (error, errorString) {
-      root.buffering = false;
-      root.failStream(errorString || "Playback error — trying next station");
+      if (!root.session || root.session.failing || !(root.playing || root.buffering)) return;
+      root.startSession(root.currentUrl);
     }
   }
 
-  function play(st) {
-    if (!st || !st.url) return;
-    if (st.url === root.currentUrl && root.playing) return;
-    root.currentStation = st;
-    root.currentUrl = st.url;
-    root.errorMessage("");
-    root.buffering = true;
-    root.statusMessage("Tuning… " + st.name);
-    media.source = st.url;
-    media.play();
+  Component {
+    id: sessionComponent
+
+    Item {
+      id: attempt
+
+      property bool failing: false
+      readonly property var sink: Pipewire.defaultAudioSink
+      readonly property var audioDevice: {
+        const outputs = devices.audioOutputs;
+        if (sink) {
+          for (const output of outputs)
+            if (sink.name && String(output.id) === sink.name) return output;
+          for (const output of outputs)
+            if (sink.description && output.description === sink.description) return output;
+        }
+        return devices.defaultAudioOutput;
+      }
+      // The sink name covers device changes that Qt hasn't enumerated yet.
+      readonly property string deviceKey: (sink ? sink.name : "") + "|" + String(audioDevice.id || "")
+      onDeviceKeyChanged: {
+        if (root.session === attempt && !failing && (root.playing || root.buffering)) retargetTimer.restart();
+      }
+
+      function start(url) {
+        media.source = url;
+        media.play();
+      }
+
+      function shutdown() {
+        media.stop();
+        media.source = "";
+      }
+
+      function fail(key) {
+        if (root.session !== attempt || failing) return;
+        failing = true;
+        // InvalidMedia and errorOccurred can both fire for the same failure.
+        Qt.callLater(function () {
+          if (root.session === attempt) root.failStream(key);
+        });
+      }
+
+      function update() {
+        if (root.session !== attempt || failing) return;
+        if (media.mediaStatus === MediaPlayer.InvalidMedia) { fail("player.unreachable"); return; }
+        if (media.mediaStatus === MediaPlayer.EndOfMedia) { fail("player.ended"); return; }
+
+        if (media.playbackState === MediaPlayer.PlayingState
+            && (media.mediaStatus === MediaPlayer.BufferedMedia || media.mediaStatus === MediaPlayer.LoadedMedia)) {
+          root.playing = true;
+          root.buffering = false;
+          root.statusKey = "player.live";
+          stallTimer.stop();
+          if (!root.reported) {
+            root.reported = true;
+            root.streamStarted(root.currentStation);
+          }
+        } else {
+          root.startBuffering();
+        }
+      }
+
+      MediaDevices { id: devices }
+
+      MediaPlayer {
+        id: media
+        audioOutput: AudioOutput {
+          device: attempt.audioDevice
+          volume: root.muted ? 0 : root.volume
+        }
+        onPlaybackStateChanged: attempt.update()
+        onMediaStatusChanged: attempt.update()
+        onErrorOccurred: attempt.fail("player.unreachable")
+      }
+    }
+  }
+
+  function startBuffering() {
+    playing = false;
+    buffering = true;
+    statusKey = "player.tuning";
+    if (!stallTimer.running) stallTimer.start();
+  }
+
+  function releaseSession() {
+    retargetTimer.stop();
+    const previous = session;
+    session = null;
+    if (previous) {
+      previous.shutdown();
+      previous.destroy();
+    }
+  }
+
+  function startSession(url) {
+    releaseSession();
+    startBuffering();
+    session = sessionComponent.createObject(root);
+    session.start(url);
+  }
+
+  function play(station, stations, preview) {
+    const url = station && Logic.streamUrl(station.url);
+    if (!url) return;
+    if (url === currentUrl && session && !session.failing) {
+      if (!preview) {
+        currentStation = station;
+        queue = stations.slice();
+        previewIntent = 0;
+      }
+      return;
+    }
+    queue = stations.slice();
+    previewIntent = preview;
+    attempts = 1;
+    tune(station, url);
+  }
+
+  function tune(station, url) {
+    currentStation = station;
+    currentUrl = url;
+    reported = false;
+    errorKey = "";
+    stallTimer.stop();
+    startSession(url);
+  }
+
+  function cancelPendingPreview(token) {
+    if (session && !reported && Logic.isCurrent(previewIntent, token)) stop();
   }
 
   function stop() {
-    root.currentStation = null;
-    root.currentUrl = "";
-    root.playing = false;
-    root.buffering = false;
-    root.errorMessage("");
-    root.statusMessage("Stopped — hover the globe to tune in");
-    media.stop();
-    media.source = "";
+    releaseSession();
+    stallTimer.stop();
+    currentStation = null;
+    currentUrl = "";
+    queue = [];
+    previewIntent = 0;
+    playing = false;
+    buffering = false;
+    errorKey = "";
+    statusKey = "player.stopped";
   }
 
-  function failStream(msg) {
-    // Advance to the next station in the queue so a dead stream never leaves
-    // silence behind.
-    var idx = -1;
-    for (var i = 0; i < queue.length; i++) {
-      if (currentStation && queue[i].uuid === currentStation.uuid) { idx = i; break; }
+  function failStream(key) {
+    releaseSession();
+    stallTimer.stop();
+    if (attempts < 2 && Logic.isCurrent(previewIntent, allowedPreview) && nextStation) {
+      const url = Logic.streamUrl(nextStation.url);
+      if (url) {
+        attempts++;
+        tune(nextStation, url);
+        return;
+      }
     }
-    if (idx >= 0 && idx + 1 < queue.length) {
-      root.errorMessage(msg);
-      play(queue[idx + 1]);
-    } else {
-      root.playing = false;
-      root.buffering = false;
-      root.errorMessage(msg);
-      root.statusMessage("Idle");
-      media.source = "";
-    }
+    currentUrl = "";
+    playing = false;
+    buffering = false;
+    errorKey = key;
+    statusKey = "";
   }
 }
