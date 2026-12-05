@@ -122,6 +122,125 @@ function limbAngle(point, ccw) {
     return ccw ? -angle : angle;
 }
 
+// Limb crossings closer than this (radians, about a tenth of a pixel on a
+// 100 px globe) are numerically ambiguous: a narrow spike of a ring can cross
+// the limb twice within it, in either order.
+var LIMB_TOLERANCE = 0.05;
+
+function limbArc(exitAngle, entryAngle, ccw) {
+    var sweep = ((entryAngle - exitAngle) % TURN + TURN) % TURN;
+    // A tangent vertex can be both an exit and an entry, and a spike resolved
+    // within the tolerance can leave an almost full turn. Skip those arcs:
+    // a straight close is invisible, a wrong-way sweep floods the disc.
+    if (sweep < LIMB_TOLERANCE || TURN - sweep < LIMB_TOLERANCE)
+        return null;
+    return { start: ccw ? -exitAngle : exitAngle, end: ccw ? -entryAngle : entryAngle, ccw: ccw };
+}
+
+// Total limb length covered by the arcs that would join each exit to the
+// entry that follows it.
+function limbSpan(crossings) {
+    var span = 0, count = crossings.length;
+    for (var i = 0; i < count; i++) {
+        var exit = crossings[i], entry = crossings[(i + 1) % count];
+        if (exit.entry || !entry.entry)
+            continue;
+        var sweep = ((entry.angle - exit.angle) % TURN + TURN) % TURN;
+        if (sweep < LIMB_TOLERANCE || TURN - sweep < LIMB_TOLERANCE)
+            continue;
+        span += sweep;
+    }
+    return span;
+}
+
+function limbGap(a, b) {
+    var gap = Math.abs(a.angle - b.angle);
+    return Math.min(gap, TURN - gap);
+}
+
+// All chain endpoints on the limb, in winding order, with near-coincident
+// pairs reordered so entries and exits alternate wherever a swap within the
+// tolerance makes them do so.
+function limbCrossings(chains, ccw) {
+    var crossings = [];
+    for (var c = 0; c < chains.length; c++) {
+        var line = chains[c];
+        crossings.push({ chain: c, entry: true, angle: limbAngle(line[0], ccw) },
+                       { chain: c, entry: false, angle: limbAngle(line[line.length - 1], ccw) });
+    }
+    crossings.sort(function(a, b) { return a.angle - b.angle; });
+
+    var count = crossings.length;
+    for (var pass = 0; pass < count; pass++) {
+        var swapped = false;
+        for (var i = 0; i < count; i++) {
+            var p = (i + count - 1) % count, q = i, r = (i + 1) % count;
+            if (crossings[q].entry !== crossings[r].entry)
+                continue;
+            // Either end of the violation may be the misplaced crossing. Try
+            // each swap that stays within the tolerance and keep the one that
+            // leaves the least land along the limb.
+            var swap = -1, least = Infinity;
+            for (var side = 0; side < 2; side++) {
+                var low = side === 0 ? p : r, high = (low + 1) % count;
+                var a = crossings[low], b = crossings[high];
+                if (a.entry === b.entry || limbGap(a, b) >= LIMB_TOLERANCE)
+                    continue;
+                crossings[low] = b;
+                crossings[high] = a;
+                var cost = limbSpan(crossings);
+                crossings[low] = a;
+                crossings[high] = b;
+                if (cost < least) {
+                    least = cost;
+                    swap = low;
+                }
+            }
+            if (swap < 0)
+                continue;
+            var other = (swap + 1) % count, held = crossings[swap];
+            crossings[swap] = crossings[other];
+            crossings[other] = held;
+            swapped = true;
+            break;
+        }
+        if (!swapped)
+            break;
+    }
+    return crossings;
+}
+
+function alternate(crossings) {
+    for (var i = 0; i < crossings.length; i++) {
+        if (crossings[i].entry === crossings[(i + 1) % crossings.length].entry)
+            return false;
+    }
+    return true;
+}
+
+// Fallback for crossings that cannot be made to alternate: sorted entries and
+// exits matched by index. Always a valid permutation, so tracing terminates.
+function pairBySortedIndex(chains, ccw, links, arcs) {
+    var entries = [], exits = [];
+    for (var c = 0; c < chains.length; c++) {
+        var line = chains[c];
+        entries.push({ index: c, angle: limbAngle(line[0], ccw) });
+        exits.push({ index: c, angle: limbAngle(line[line.length - 1], ccw) });
+    }
+    entries.sort(function(a, b) { return a.angle - b.angle; });
+    exits.sort(function(a, b) { return a.angle - b.angle; });
+
+    var offset = 0;
+    while (offset < entries.length && entries[offset].angle < exits[0].angle - EPSILON)
+        offset++;
+
+    for (var e = 0; e < exits.length; e++) {
+        var exit = exits[e], entry = entries[(offset + e) % entries.length];
+        links[exit.index] = entry.index;
+        arcs[exit.index] = limbArc(exit.angle, entry.angle, ccw);
+    }
+}
+
 // Returns an array of closed contours. Each contour is an ordered array of
 // { points, arc } chains. Draw each chain's points, then its arc to the next
 // chain (if present). Arc fields are Canvas radians: { start, end, ccw }.
@@ -159,30 +278,20 @@ function clipRing(points, radius, ccw) {
     // Entry and exit angles alternate around the limb of a simple ring.
     // Pair each exit with the next entry in winding order. Traversing those
     // links produces one contour per connected visible part of the ring.
-    var entries = [], exits = [];
-    for (var c = 0; c < chains.length; c++) {
-        var line = chains[c];
-        entries.push({ index: c, angle: limbAngle(line[0], ccw) });
-        exits.push({ index: c, angle: limbAngle(line[line.length - 1], ccw) });
-    }
-    entries.sort(function(a, b) { return a.angle - b.angle; });
-    exits.sort(function(a, b) { return a.angle - b.angle; });
-
-    var offset = 0;
-    while (offset < entries.length && entries[offset].angle < exits[0].angle - EPSILON)
-        offset++;
-
     var links = [], arcs = [];
-    for (var e = 0; e < exits.length; e++) {
-        var exit = exits[e], entry = entries[(offset + e) % entries.length];
-        links[exit.index] = entry.index;
-        var start = ccw ? -exit.angle : exit.angle;
-        var end = ccw ? -entry.angle : entry.angle;
-        var sweep = ((entry.angle - exit.angle) % TURN + TURN) % TURN;
-        // A tangent vertex can be both an exit and an entry. Skip its
-        // zero-length arc rather than risking a full turn after rounding.
-        arcs[exit.index] = sweep < EPSILON || TURN - sweep < EPSILON
-            ? null : { start: start, end: end, ccw: ccw };
+    var crossings = limbCrossings(chains, ccw);
+    if (alternate(crossings)) {
+        var count = crossings.length;
+        for (var k = 0; k < count; k++) {
+            var exit = crossings[k];
+            if (exit.entry)
+                continue;
+            var entry = crossings[(k + 1) % count];
+            links[exit.chain] = entry.chain;
+            arcs[exit.chain] = limbArc(exit.angle, entry.angle, ccw);
+        }
+    } else {
+        pairBySortedIndex(chains, ccw, links, arcs);
     }
 
     var contours = [];
