@@ -18,6 +18,8 @@ Panel {
   property alias selectedName: directory.selectedName
   property bool surfEnabled: String(setting("surfEnabled", setting("hoverPlay", true))) === "true"
   property bool surfSound: String(setting("surfSound", false)) === "true"
+  readonly property bool autoSpin: String(setting("autoSpin", false)) === "true"
+  readonly property bool showTerminator: String(setting("showTerminator", false)) === "true"
   readonly property bool surfArmed: surf.armed
   readonly property bool surfActive: surf.active
   readonly property bool showSurfHint: surfActive && library && library.surfHintReady && !library.surfHintDismissed
@@ -583,6 +585,8 @@ Panel {
     surfEnabled: root.surfEnabled
     surfActive: root.surfActive
     surfSound: root.surfSound
+    autoSpin: root.autoSpin
+    showTerminator: root.showTerminator
     showSurfHint: root.showSurfHint
     surfDwellKey: root.pendingPreview ? root.hoverTarget : ""
     statusText: root.statusText
