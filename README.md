@@ -1,10 +1,8 @@
 # World Radio
 
-Spin a 3D globe in the Omarchy bar and tune into live internet radio from any country.
+Spin a 3D globe, tune into live radio around the world, and watch the popup match your Omarchy theme.
 
-![World Radio popup](preview.png)
-
-![World Radio demo](docs/demo.gif)
+![World Radio popup with an interactive globe, station list, and playback controls](preview.png)
 
 ## Install
 
@@ -12,16 +10,53 @@ Spin a 3D globe in the Omarchy bar and tune into live internet radio from any co
 omarchy plugin add https://github.com/kaibur02/omarchy-world-radio.git --enable
 ```
 
+## Update
+
+```sh
+omarchy plugin update io.github.kaibur02.omarchy-world-radio
+```
+
+If the popup looks unchanged after updating, run `omarchy-restart-shell`.
+
+## Live demo
+
+![A short demo of spinning the globe, tuning a station with Surf, and searching the station list](docs/demo.gif)
+
 ## Features
 
-- **3D orthographic globe** with Natural Earth coastlines, kinetic drag, wheel zoom, smooth keyboard rotation, and zoomed station markers.
-- **Surf mode**: hover countries or stations to tune with a volume fade between streams and optional dial sound (armed by deliberate play while the popup is open).
-- **Four-tab rail**: browse **Stations**, **Countries**, **Favorites** (up to 200), and **Recent** (up to 30) in one place.
-- **Directory search**: search the station directory by name, tag, country, or state.
-- **Now-playing details**: live ICY track titles, station favicons or monograms, and Retry / Next recovery on stalled streams.
-- **Bar controls**: playback state dot, buffering pulse, scroll-wheel volume, middle-click random station, and right-click stop, retry, or resume.
-- **Media keys & Omarchy media widget**: MPRIS integration via a built-in helper that runs only while playing or paused.
-- **Zero idle overhead**: starts no timers, helper processes, or network requests on startup.
+### Matches your Omarchy theme live
+
+Switch Omarchy themes while the popup is open. The globe, station list, and playback controls pick up the new colors without a restart.
+
+![The same World Radio popup in Tokyo Night, Catppuccin Latte, Gruvbox, Flexoki Light, Hackerman, and Retro 82](docs/themes-grid.png)
+
+![An open World Radio popup cycling through six Omarchy themes](docs/themes-cycle.gif)
+
+### Spin, zoom, and Surf
+
+Drag the globe to spin it, then zoom in to reveal individual station dots. After you start playback, hover over a country or station until the ring fills. Surf fades out the current stream, tunes the next one, then fades it in.
+
+![Gruvbox globe zoomed over Central Europe with a Surf dwell ring around a station dot](docs/surf-zoom.png)
+
+### See where night falls
+
+Turn on `showTerminator` to see the night side of Earth as you browse. The boundary follows the sun as the day progresses.
+
+![Retro 82 globe with daylight over the Americas and night shading across the Atlantic](docs/night-terminator.png)
+
+### Find stations and make them yours
+
+Search by station name, tag, country, or state. Save up to 200 favorites, revisit up to 30 recent stations, or press `?` to see the keyboard shortcuts.
+
+![Favorites and the keyboard shortcut overlay in Catppuccin Latte](docs/browse-help.png)
+
+### Tune from the bar
+
+Scroll the icon for volume, middle-click for a random station, or right-click to stop, retry, or resume. The icon pulses while tuning and adds a dot when playing.
+
+![Tokyo Night bar icon in its idle, tuning, and playing states](docs/bar-states.png)
+
+World Radio waits until you use it to start timers, helper processes, or network requests. The media-key helper runs while a station is playing or paused.
 
 ## Usage
 
