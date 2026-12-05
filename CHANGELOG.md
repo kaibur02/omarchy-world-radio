@@ -22,7 +22,7 @@ All notable changes to World Radio are documented here. The format follows
 - Retry and Next buttons for a station that will not play.
 
 ### Changed
-- Country and station lists are cached in
+- The country list is cached in
   `~/.local/state/omarchy/world-radio/` so reopening the panel is fast.
 - Nothing touches the network until you open the panel. An idle bar widget
   starts no timers, processes or requests.

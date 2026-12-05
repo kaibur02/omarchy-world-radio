@@ -56,7 +56,7 @@ omarchy plugin remove io.github.kaibur02.omarchy-world-radio
 ```
 
 Playback runs inside the shell, so there is no player process to stop. To also
-delete the cached country and station lists:
+delete the cached country list:
 
 ```sh
 rm -rf ~/.local/state/omarchy/world-radio
