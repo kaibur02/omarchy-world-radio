@@ -16,6 +16,8 @@ var MIRRORS = [
 ];
 
 var UA = "OmarchyWorldRadio/1.0";
+var SEARCH_FIELDS = ["name", "tag", "country", "state"];
+var SEARCH_LIMIT = 40;
 
 // Approximate anchor (capital / population centroid) per ISO code.
 // Covers every country radio-browser reports stations for.
@@ -126,23 +128,56 @@ function prettyCountry(name) {
 // radio-browser station record -> slim {uuid,name,url,codec,bitrate,...}
 function cleanStation(s, iso, fallbackName) {
   if (!s) return null;
-  var uuid = Logic.stationId(s.stationuuid);
-  var url = Logic.streamUrl(s.url_resolved) || Logic.streamUrl(s.url);
-  if (!uuid || !url) return null;
-  return {
-    uuid: uuid,
+  return Logic.cleanStationRecord({
+    uuid: s.stationuuid,
     name: Logic.boundedString(s.name, 80) || fallbackName,
-    url: url,
-    codec: Logic.boundedString(s.codec, 16).toUpperCase(),
-    bitrate: Logic.count(s.bitrate, 100000),
-    country: Logic.boundedString(s.country, 120),
+    url: Logic.streamUrl(s.url_resolved) || s.url,
+    codec: s.codec,
+    bitrate: s.bitrate,
+    country: s.country,
     countrycode: Logic.countryIso(s.countrycode) || iso,
-    state: Logic.boundedString(s.state, 80),
-    language: Logic.boundedString(typeof s.language === "string" ? s.language.split(",", 1)[0] : "", 24),
-    votes: Logic.count(s.votes, 1000000000),
-    clicks: Logic.count(s.clickcount, 1000000000),
-    favicon: Logic.streamUrl(s.favicon)
-  };
+    state: s.state,
+    language: typeof s.language === "string" ? s.language.split(",", 1)[0] : "",
+    votes: s.votes,
+    clicks: s.clickcount,
+    favicon: s.favicon,
+    tags: s.tags,
+    geo_lat: s.geo_lat,
+    geo_long: s.geo_long
+  });
+}
+
+function cleanStationList(rows, limit, iso, fallbackName) {
+  if (!Array.isArray(rows) || rows.length > limit) return null;
+  const seen = new Set();
+  return rows.map(function (row) { return cleanStation(row, iso, fallbackName); })
+    .filter(function (station) {
+      if (!station || seen.has(station.uuid)) return false;
+      seen.add(station.uuid);
+      return true;
+    });
+}
+
+function encodeSearchTerm(query) {
+  const term = Logic.boundedString(query, 120).replace(/[\uD800-\uDBFF]$/, "").trim();
+  if ([...term].length < 2) return "";
+  try { return encodeURIComponent(term); }
+  catch (error) { return ""; }
+}
+
+function stationSearchUrl(base, field, encodedTerm) {
+  return base + "/json/stations/search?" + field + "=" + encodedTerm
+    + "&order=votes&reverse=true&limit=" + SEARCH_LIMIT + "&hidebroken=true";
+}
+
+function rankSearchResults(stations) {
+  const seen = new Set();
+  return stations.slice().sort(function (a, b) { return b.votes - a.votes || b.clicks - a.clicks; })
+    .filter(function (station) {
+      if (seen.has(station.uuid)) return false;
+      seen.add(station.uuid);
+      return true;
+    }).slice(0, SEARCH_LIMIT);
 }
 
 function stationLabel(st) {

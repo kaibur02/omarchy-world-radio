@@ -17,6 +17,9 @@ QtObject {
   property string countryError: ""
   property string stationError: ""
   property string unknownStationName: ""
+  property var searchResults: []
+  property bool searching: false
+  property string searchError: ""
 
   property var stationCache: ({})
   property double countriesSavedAt: 0
@@ -239,14 +242,7 @@ QtObject {
     queryMirrors("stations", job, function (base) {
       return Model.stationsByCountryUrl(base, iso, Logic.MAX_STATIONS);
     }, 256 * 1024, function (payload) {
-      if (!Array.isArray(payload) || payload.length > Logic.MAX_STATIONS) return null;
-      const seen = new Set();
-      return payload.map(function (row) { return Model.cleanStation(row, iso, root.unknownStationName); })
-        .filter(function (station) {
-          if (!station || seen.has(station.uuid)) return false;
-          seen.add(station.uuid);
-          return true;
-        });
+      return Model.cleanStationList(payload, Logic.MAX_STATIONS, iso, root.unknownStationName);
     }, function (list) {
       loadingStations = false;
       if (!list) {
@@ -258,6 +254,44 @@ QtObject {
       stations = list;
       stationsReady(iso, list, job.intent, job.preview);
     });
+  }
+
+  function cancelSearch() {
+    for (const field of Model.SEARCH_FIELDS) cancelRequest("search:" + field);
+    searchResults = [];
+    searching = false;
+    searchError = "";
+  }
+
+  function searchStations(query) {
+    cancelSearch();
+    const term = Model.encodeSearchTerm(query);
+    if (!term) return;
+
+    // The endpoint combines filters with AND. Query each field independently
+    // so a plain search also matches tags and locations.
+    searching = true;
+    let remaining = Model.SEARCH_FIELDS.length;
+    let received = false;
+    let matches = [];
+    for (const field of Model.SEARCH_FIELDS) {
+      const key = "search:" + field;
+      const job = beginRequest(key);
+      queryMirrors(key, job, function (base) {
+        return Model.stationSearchUrl(base, field, term);
+      }, 256 * 1024, function (payload) {
+        return Model.cleanStationList(payload, Model.SEARCH_LIMIT, "", root.unknownStationName);
+      }, function (list) {
+        if (list) {
+          received = true;
+          matches = matches.concat(list);
+        }
+        if (--remaining !== 0) return;
+        searchResults = Model.rankSearchResults(matches);
+        searchError = received ? "" : "directory.searchError";
+        searching = false;
+      });
+    }
   }
 
   function cancelBrowse() {
