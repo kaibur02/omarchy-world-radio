@@ -194,16 +194,15 @@ Radio.Widget {
       // Optional key script: WORLD_RADIO_KEYS holds `wtype` arguments. A
       // headless compositor focuses nothing by itself, so click an empty
       // corner of the popup first (outside the globe, so it selects nothing).
-      // It runs at once: the preview quits about two seconds after start.
+      // The preview quits about two seconds after start, so this stays quick.
       if (Quickshell.env("WORLD_RADIO_KEYS")) {
         const origin = panel.cardOrigin
         const x = Math.round(origin.x) + 24
         const y = Math.round(origin.y) + 24
         const sway = "swaymsg -s \"$WORLD_RADIO_SWAYSOCK\" "
-        keys.command = ["bash", "-c", "set -f; " + sway + "seat - cursor set " + x + " " + y + " >/dev/null; "
-          + sway + "seat - cursor press button1 >/dev/null; " + sway + "seat - cursor release button1 >/dev/null; "
-         + "sleep 0.1; wtype -k Shift_L -s 60 $WORLD_RADIO_KEYS"]
-        keys.running = true
+        click.command = ["bash", "-c", "set -f; " + sway + "seat - cursor set " + x + " " + y + " >/dev/null; "
+          + sway + "seat - cursor press button1 >/dev/null; " + sway + "seat - cursor release button1 >/dev/null"]
+        click.running = true
         return
       }
       settle.start()
@@ -227,6 +226,18 @@ Radio.Widget {
     }
   }
 
+  // The click is the synchronisation point: swaymsg returns once the seat
+  // has acted, so the keys follow it directly instead of after a fixed sleep.
+  // wtype's leading Shift_L primes the virtual keyboard.
+  Process {
+    id: click
+    onExited: function(exitCode) {
+      if (exitCode !== 0) console.error("SMOKE_ERROR: popup click failed")
+      keys.command = ["bash", "-c", "set -f; wtype -k Shift_L -s 60 $WORLD_RADIO_KEYS"]
+      keys.running = true
+    }
+  }
+
   Process {
     id: keys
     stderr: StdioCollector { id: keyErrors }
@@ -239,10 +250,15 @@ Radio.Widget {
   Timer {
     id: shoot
     interval: 100
+    property int surfWaits: 0
     onTriggered: {
       const panel = settle.panel
-      if (Quickshell.env("WORLD_RADIO_KEYS") === "s" && panel.surfEnabled)
+      // The toggle goes through the settings round trip: poll for it before
+      // failing, but never skip the check.
+      if (Quickshell.env("WORLD_RADIO_KEYS") === "s" && panel.surfEnabled) {
+        if (++surfWaits < 12) { restart(); return }
         console.error("SMOKE_ERROR: S did not toggle Surf")
+      }
       const origin = panel.cardOrigin
       const geometry = Math.round(origin.x) + "," + Math.round(origin.y) + " "
         + Math.round(panel.contentWidth) + "x" + Math.round(panel.contentHeight)
