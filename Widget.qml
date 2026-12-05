@@ -492,12 +492,6 @@ Panel {
     }
   }
 
-  // TODO(glue): Bind favorites, favoriteIds, recents, searchResults, searching,
-  // searchError, canNext, canPrevious, playbackFailed and nowTitle after T-019.
-  // Wire favoriteToggled -> toggleFavorite, searchRequested -> searchStations,
-  // previousRequested -> playPrevious and randomRequested -> playRandom.
-  // Replace onStationClicked with stationActivated -> activateStation(station, panel.stationRows).
-  // Next and Retry already share the same actions with the existing panel.
   RadioPanel {
     id: panel
     anchorItem: button
@@ -524,7 +518,16 @@ Panel {
     countryError: directory.countryError ? strings.t(directory.countryError) : ""
     stationError: directory.stationError ? strings.t(directory.stationError) : ""
     playbackError: player.errorKey ? strings.t(player.errorKey) : ""
-    hasNextStation: root.canNext
+    favorites: root.favorites
+    favoriteIds: root.favoriteIds
+    recents: root.recents
+    searchResults: root.searchResults
+    searching: root.searching
+    searchError: root.searchError
+    canNext: root.canNext
+    canPrevious: root.canPrevious
+    playbackFailed: root.playbackFailed
+    nowTitle: root.nowTitle
 
     onCloseRequested: root.close()
     onSwitchPanelRequested: function (direction) { root.switchPanel(direction); }
@@ -537,9 +540,13 @@ Panel {
     onCountrySelected: function (iso, name) { root.selectCountry(iso, name, false); }
     onStationHovered: function (key, station) { root.preview(key, { station: station }); }
     onHoverExited: function (key) { root.cancelHover(key); }
-    onStationClicked: function (station) { root.playStation(station, directory.stations); }
+    onStationActivated: function (station) { root.activateStation(station, panel.stationRows); }
+    onFavoriteToggled: function (station) { root.toggleFavorite(station); }
+    onSearchRequested: function (query) { root.searchStations(query); }
     onRetryRequested: root.retryPlayback()
     onNextRequested: root.playNext()
+    onPreviousRequested: root.playPrevious()
+    onRandomRequested: root.playRandom()
     onPlayToggleRequested: function (useFirstStation) { root.togglePlayback(useFirstStation); }
     onMuteToggled: player.muted = !player.muted
     onVolumeMoved: function (v) {

@@ -1,6 +1,13 @@
 {
   "widget.hint": "Hover the globe to tune in",
   "widget.tooltip": "World Radio — click for the globe",
+  "bar.idle": "World Radio: click for the globe",
+  "bar.buffering": "Tuning %1",
+  "bar.playing": "%1 · %2 · %3%",
+  "bar.playingVolume": "%1 · %2%",
+  "bar.error": "%1: right-click to retry",
+  "bar.volume": "Volume: %1%",
+  "directory.searchError": "Could not search stations. Try again.",
   "panel.title": "WORLD RADIO",
   "panel.loadingDial": "loading the dial…",
   "panel.countryCount": {"one": "%1 country", "other": "%1 countries"},
