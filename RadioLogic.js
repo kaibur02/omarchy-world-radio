@@ -5,9 +5,32 @@ var CACHE_BYTES = 96 * 1024;
 var MAX_COUNTRIES = 256;
 var MAX_STATIONS = 30;
 var MAX_MIRRORS = 8;
+var MAX_FAVORITES = 200;
+var MAX_RECENTS = 30;
+var LIBRARY_BYTES = 4 * 1024 * 1024;
 
 var lastDiscoveryAttempt = 0;
 var discoveredMirrors = [];
+var sharedLibrary = null;
+var libraryUsers = 0;
+
+// Omarchy creates a Widget on each bar surface. Share the file owner across
+// those instances so their edits never overwrite separate in-memory snapshots.
+function acquireLibrary(source, stateDir) {
+  if (!sharedLibrary) {
+    const component = Qt.createComponent(source);
+    sharedLibrary = component.createObject(null, { stateDir: stateDir });
+  }
+  if (sharedLibrary) libraryUsers++;
+  return sharedLibrary;
+}
+
+function releaseLibrary(store) {
+  if (!store || --libraryUsers !== 0) return;
+  store.flush();
+  sharedLibrary = null;
+  store.destroy();
+}
 
 function nextToken(previous) {
   return previous >= 2147483647 ? 1 : previous + 1;
@@ -47,6 +70,68 @@ function countryIso(value) {
 
 function count(value, max) {
   return Number.isSafeInteger(value) && value >= 0 && value <= max ? value : 0;
+}
+
+function cleanStationRecord(row) {
+  if (!row) return null;
+  const uuid = stationId(row.uuid);
+  const url = streamUrl(row.url);
+  const name = boundedString(row.name, 80);
+  if (!uuid || !url || !name) return null;
+  const station = {
+    uuid: uuid,
+    name: name,
+    url: url,
+    codec: boundedString(row.codec, 16).toUpperCase().slice(0, 16),
+    bitrate: count(row.bitrate, 100000),
+    country: boundedString(row.country, 120),
+    countrycode: countryIso(row.countrycode),
+    state: boundedString(row.state, 80),
+    language: boundedString(row.language, 24),
+    votes: count(row.votes, 1000000000),
+    clicks: count(row.clicks, 1000000000),
+    favicon: streamUrl(row.favicon),
+    tags: boundedString(row.tags, 256)
+  };
+  if (Number.isFinite(row.geo_lat) && Math.abs(row.geo_lat) <= 90
+      && Number.isFinite(row.geo_long) && Math.abs(row.geo_long) <= 180) {
+    station.geo_lat = row.geo_lat;
+    station.geo_long = row.geo_long;
+  }
+  return station;
+}
+
+function readStationList(rows, limit) {
+  const stations = [];
+  const seen = new Set();
+  for (const row of rows.slice(0, limit)) {
+    const station = cleanStationRecord(row);
+    if (!station || seen.has(station.uuid)) continue;
+    seen.add(station.uuid);
+    stations.push(station);
+  }
+  return stations;
+}
+
+function readLibrary(text) {
+  const value = parseJson(text, LIBRARY_BYTES);
+  if (!value || value.version !== 1 || !Array.isArray(value.favorites) || !Array.isArray(value.recents))
+    return { favorites: [], recents: [], lastStation: null };
+  return {
+    favorites: readStationList(value.favorites, MAX_FAVORITES),
+    recents: readStationList(value.recents, MAX_RECENTS),
+    lastStation: cleanStationRecord(value.lastStation)
+  };
+}
+
+function rememberStation(stations, station, limit) {
+  return [station].concat(stations.filter(function (item) { return item.uuid !== station.uuid; }))
+    .slice(0, limit);
+}
+
+function toggleFavorite(stations, station) {
+  const remaining = stations.filter(function (item) { return item.uuid !== station.uuid; });
+  return remaining.length < stations.length ? remaining : [station].concat(stations).slice(0, MAX_FAVORITES);
 }
 
 function apiCountryCount(value) {
