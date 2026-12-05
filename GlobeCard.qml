@@ -1,0 +1,166 @@
+import QtQuick
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "Model.js" as Model
+import "PanelGlyphs.js" as Glyph
+
+// The left column: the globe, full height, with corner-pinned overlays (title
+// and place badge top-left, hint bottom-left, zoom and recenter bottom-right).
+Item {
+  id: root
+
+  property var points: []
+  property var stationDots: []
+  property string selectedIso: ""
+  property string playingIso: ""
+  property bool popupOpen: false
+  property bool surfActive: false
+  property bool autoSpin: false
+  property bool showTerminator: false
+  property string title: ""
+  property string subtitle: ""
+  property string hint: ""
+  property var tips: ({})
+
+  signal countryHovered(string key, string iso, string name)
+  signal countrySelected(string iso, string name)
+  signal hoverExited(string key)
+  signal interacted()
+
+  readonly property alias globe: globe
+  readonly property string hoveredIso: globe.hoveredIso
+  readonly property color fg: Commons.Color.popups.text
+  readonly property color bg: Commons.Color.popups.background
+
+  function flyTo(lat, lon) { globe.flyTo(lat, lon); }
+  function flyToIso(iso) {
+    const ll = Model.coordFor(iso);
+    globe.flyTo(ll[0], ll[1]);
+  }
+  function zoomBy(factor) { globe.zoomTo(globe.zoom * factor); }
+  function rotate(dx, dy) { globe.noteInteraction(); globe.rotate(dx, dy); }
+  function recenter(lat, lon) {
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      globe.flyTo(lat, lon);
+    } else {
+      globe.flyTo(22, 15);
+      globe.zoomTo(1);
+    }
+  }
+  function formatCoordinates(lat, lon) {
+    const ns = lat >= 0 ? "N" : "S";
+    const ew = lon >= 0 ? "E" : "W";
+    return Math.abs(lat).toFixed(1) + "°" + ns + " " + Math.abs(lon).toFixed(1) + "°" + ew;
+  }
+
+  Globe {
+    id: globe
+    anchors.fill: parent
+    visible: root.popupOpen
+    popupOpen: root.popupOpen
+    points: root.points
+    stations: root.stationDots
+    selectedIso: root.selectedIso
+    playingIso: root.playingIso
+    surfActive: root.surfActive
+    autoSpin: root.autoSpin
+    showTerminator: root.showTerminator
+    property string previewKey: ""
+    onHoveredIsoChanged: {
+      if (previewKey) root.hoverExited(previewKey);
+      previewKey = hoveredIso ? "globe:" + hoveredIso : "";
+    }
+    onPointHovered: function (p) { root.countryHovered(previewKey, p.iso, p.name); }
+    onPointSelected: function (p) { root.countrySelected(p.iso, p.name); }
+    TapHandler {
+      gesturePolicy: TapHandler.DragThreshold
+      onPressedChanged: {
+        if (pressed && globe.previewKey) root.hoverExited(globe.previewKey);
+        if (pressed) root.interacted();
+      }
+    }
+  }
+
+  // ---- top-left: title and place ----
+  Column {
+    anchors.left: parent.left
+    anchors.top: parent.top
+    anchors.leftMargin: Style.space(12)
+    anchors.topMargin: Style.space(10)
+    spacing: 2
+    Text {
+      textFormat: Text.PlainText
+      text: root.title
+      color: root.fg
+      font.family: Style.font.family
+      font.pixelSize: Style.font.subtitle
+      font.bold: true
+      font.letterSpacing: 1.2
+    }
+    Text {
+      textFormat: Text.PlainText
+      text: root.subtitle
+      color: Util.alpha(root.fg, 0.62)
+      font.family: Style.font.family
+      font.pixelSize: Style.font.caption
+    }
+    Text {
+      textFormat: Text.PlainText
+      text: root.formatCoordinates(globe.centerLat, globe.centerLon)
+      color: Util.alpha(root.fg, 0.4)
+      font.family: Style.font.family
+      font.pixelSize: Style.font.caption
+    }
+  }
+
+  // ---- bottom-left: hint ----
+  Text {
+    anchors.left: parent.left
+    anchors.bottom: parent.bottom
+    anchors.leftMargin: Style.space(12)
+    anchors.bottomMargin: Style.space(10)
+    textFormat: Text.PlainText
+    text: root.hint
+    color: Util.alpha(root.fg, 0.45)
+    font.family: Style.font.family
+    font.pixelSize: Style.font.caption
+  }
+
+  // ---- bottom-right: zoom and recenter ----
+  Column {
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    anchors.rightMargin: Style.space(10)
+    anchors.bottomMargin: Style.space(10)
+    spacing: Style.space(4)
+
+    Button {
+      iconText: Glyph.plus
+      tooltipText: root.tips.zoomIn || ""
+      background: Util.alpha(root.bg, 0.7)
+      bordered: true
+      enabled: globe.zoom < 7.99
+      opacity: enabled ? 1 : 0.45
+      onClicked: { root.interacted(); root.zoomBy(1.25); }
+    }
+    Button {
+      iconText: Glyph.minus
+      tooltipText: root.tips.zoomOut || ""
+      background: Util.alpha(root.bg, 0.7)
+      bordered: true
+      enabled: globe.zoom > 0.86
+      opacity: enabled ? 1 : 0.45
+      onClicked: { root.interacted(); root.zoomBy(0.8); }
+    }
+    Button {
+      iconText: Glyph.locate
+      tooltipText: root.tips.recenter || ""
+      background: Util.alpha(root.bg, 0.7)
+      bordered: true
+      onClicked: { root.interacted(); root.recenterRequested(); }
+    }
+  }
+
+  signal recenterRequested()
+}
