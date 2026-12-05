@@ -13,6 +13,7 @@ Item {
   property bool current: false
   property bool playing: false
   property bool buffering: false
+  property bool failed: false
   property bool favorite: false
   property bool hasCursor: false
   property color foreground: Commons.Color.popups.text
@@ -88,9 +89,11 @@ Item {
     width: Style.space(24)
     horizontalAlignment: Text.AlignHCenter
     textFormat: Text.PlainText
-    text: root.current && root.buffering ? Glyph.buffering
+    text: root.current && root.failed ? Glyph.alert
+      : root.current && root.buffering ? Glyph.buffering
       : root.current && root.playing ? Glyph.play : Glyph.note
-    color: root.current ? root.accent : Util.alpha(root.foreground, 0.45)
+    color: root.current && root.failed ? Commons.Color.urgent
+      : root.current ? root.accent : Util.alpha(root.foreground, 0.45)
     font.family: Style.font.family
     font.pixelSize: Style.font.icon
     Behavior on color { ColorAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }

@@ -31,6 +31,7 @@ Item {
   property var currentStation: null
   property bool playing: false
   property bool buffering: false
+  property bool failed: false
   property var favoriteIds: ({})
   property string selectedIso: ""
   property string playingIso: ""
@@ -205,7 +206,9 @@ Item {
       anchors.right: parent.right
       anchors.leftMargin: Style.space(10)
       anchors.rightMargin: Style.space(10)
-      height: visible ? Style.space(24) : 0
+      topPadding: Style.space(6)
+      bottomPadding: Style.space(4)
+      height: visible ? Style.space(34) : 0
       verticalAlignment: Text.AlignVCenter
       textFormat: Text.PlainText
       text: root.listHeader
@@ -239,6 +242,7 @@ Item {
         current: !!root.currentStation && modelData.uuid === root.currentStation.uuid
         playing: root.playing
         buffering: root.buffering
+        failed: root.failed
         favorite: !!root.favoriteIds[modelData.uuid]
         hasCursor: root.keyboardCursor && index === root.cursorIndex
         gate: root.stationMotion
