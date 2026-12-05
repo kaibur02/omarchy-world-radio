@@ -36,6 +36,10 @@ trap 'exit 143' TERM
 
 mkdir -m 700 "$work/runtime"
 mkdir "$work/bin" "$work/plugin"
+mkdir -p "$work/home/.local/state/omarchy/current"
+if [[ -d $HOME/.local/state/omarchy/current/theme ]]; then
+  ln -s "$HOME/.local/state/omarchy/current/theme" "$work/home/.local/state/omarchy/current/theme"
+fi
 ln -s "$repo" "$work/plugin/radio"
 cp -- "$tests/SmokeWidget.qml" "$work/plugin/SmokeWidget.qml"
 jq '.entryPoints.barWidget = "SmokeWidget.qml"' "$repo/manifest.json" > "$work/plugin/manifest.json"
@@ -58,6 +62,7 @@ if [[ ${1:-} == -p && ${2:-} == "$WORLD_RADIO_SMOKE_WORK"/* && -f $2/shell.qml ]
     -e 's/(^|[^[:alnum:]_.])Color\./\1SmokeCommons.Color./g' "$2/shell.qml"
 fi
 export QT_QPA_PLATFORM=wayland
+export HOME="$WORLD_RADIO_SMOKE_WORK/home"
 exec "$WORLD_RADIO_QUICKSHELL" "$@" > >(tee "$WORLD_RADIO_QML_LOG") 2>&1
 EOF
 chmod +x "$work/bin/"*
@@ -123,6 +128,7 @@ scenarios=(
   "countries:countries:"
   "error:error:"
   "zoomed:zoomed:"
+  "release-preview:release-preview:"
   "keys-help:playing:?"
   "keys-search:countries:-k slash -s 100 ger"
   "keys-rotate:default:-M shift -k Left -k Left -k Left -m shift"

@@ -83,17 +83,22 @@ Radio.Widget {
     }
     panel.currentStation = playingStation
     panel.playingIso = "DE"
-    if (root.fixture === "playing" || root.fixture === "favorites" || root.fixture === "zoomed") {
+    if (root.fixture === "playing" || root.fixture === "favorites" || root.fixture === "zoomed" || root.fixture === "release-preview") {
       panel.playing = true
       panel.canStop = true
       panel.canNext = true
       panel.canPrevious = true
-      panel.nowTitle = "Nordlicht Radio - Khruangbin - Time (You and I)"
+      panel.nowTitle = "Low Tide - Harbour Lights"
       panel.favorites = [list[1], list[3], list[0]]
       const ids = {}
       for (const s of panel.favorites) ids[s.uuid] = true
       panel.favoriteIds = ids
       panel.recents = [list[1], list[2], list[0], list[4]]
+    }
+    if (root.fixture === "release-preview") {
+      armReleaseSurf(panel)
+      panel.globeCard.globe.stopCamera()
+      frameEurope(panel.globeCard.globe)
     }
     if (root.fixture === "favorites") panel.tabIndex = 2
     if (root.fixture === "error") {
@@ -104,6 +109,18 @@ Radio.Widget {
       panel.playbackFailed = true
       panel.playbackError = "Stream unreachable."
     }
+  }
+
+  function frameEurope(globe) {
+    globe.zoom = 1.4
+    globe.centerLat = 48
+    globe.centerLon = 10
+  }
+
+  function armReleaseSurf(panel) {
+    const surf = root.children.find(item => "pendingSwitch" in item)
+    surf.arm()
+    panel.showSurfHint = true
   }
 
   function checkSurfFade(surf) {
@@ -189,6 +206,11 @@ Radio.Widget {
       const panel = Array.from(root.resources).find(item => "anchorItem" in item && "focusTarget" in item)
       if (!root.opened || !panel || !panel.backingWindowVisible) return
       done = true
+      if (root.fixture === "release-preview") {
+        // Keep the long-name test in the regular fixtures.
+        root.stations = root.stations.map((s, i) => i === 3
+          ? Object.assign({}, s, { name: "Bayern Klassik" }) : s)
+      }
       root.applyFixture(panel)
       settle.panel = panel
       // Optional key script: WORLD_RADIO_KEYS holds `wtype` arguments. A
