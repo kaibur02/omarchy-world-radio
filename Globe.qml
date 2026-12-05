@@ -1,290 +1,399 @@
 import QtQuick
 import qs.Commons as Commons
-import "Model.js" as Model
+import "CountryData.js" as CountryData
+import "GlobeMath.js" as GlobeMath
 
-// Spinning orthographic globe rendered on a Canvas.
-//
-// - Every color is read live from Color / bar so theme switches repaint
-//   automatically (see _themeTick below).
-// - `points` are {iso, name, lat, lon, count} country anchors.
-// - Hovering a dot emits pointHovered (parent auto-plays when hoverPlay is
-//   on); clicking emits pointSelected. Dragging spins the globe by hand.
 Item {
   id: root
 
   property real centerLon: 15
   property real centerLat: 22
+  property real zoom: 1
   property var points: []
+  property var stations: []
   property string hoveredIso: ""
   property string selectedIso: ""
   property string playingIso: ""
-  property bool spinning: true
-  property real pulse: 0 // 0..1 heartbeat for the now-playing dot
+  property bool autoSpin: false
+  property bool showTerminator: false
+  property bool popupOpen: true
+  property bool surfActive: false
+
+  // Kept for callers of the original globe. Motion is now owned here.
+  property bool spinning: false
+  property real pulse: 0
 
   signal pointHovered(var point)
   signal pointSelected(var point)
 
-  // Theme-reactive repaint triggers: any theme swap reassigns these
-  // singletons, which nudges the canvas. (Canvas has no automatic
-  // binding to Commons.Color.*, so we bridge it explicitly.)
-  readonly property color _fg: Commons.Color.foreground
-  readonly property color _bg: Commons.Color.background
-  readonly property color _accent: Commons.Color.accent
-  readonly property color _popBg: Commons.Color.popups.background
-  readonly property color _popBorder: Commons.Color.popups.border
-  on_FgChanged: canvas.requestPaint()
-  on_BgChanged: canvas.requestPaint()
-  on_AccentChanged: canvas.requestPaint()
-  on_PopBgChanged: canvas.requestPaint()
-  on_PopBorderChanged: canvas.requestPaint()
-  onPointsChanged: canvas.requestPaint()
-  onHoveredIsoChanged: canvas.requestPaint()
-  onSelectedIsoChanged: canvas.requestPaint()
-  onPlayingIsoChanged: canvas.requestPaint()
-  onCenterLonChanged: canvas.requestPaint()
-  onCenterLatChanged: canvas.requestPaint()
-  onPulseChanged: canvas.requestPaint()
-  onWidthChanged: canvas.requestPaint()
-  onHeightChanged: canvas.requestPaint()
+  readonly property bool active: visible && popupOpen && !!Window.window && Window.window.visible
+  readonly property bool motionAllowed: active && Commons.Style.duration(1) > 0
+  readonly property var countries: GlobeMath.prepareCountries(CountryData.countries)
+  readonly property var view: GlobeMath.createProjection(centerLat, centerLon, Math.min(width, height) * 0.44, zoom)
+  readonly property var pointByIso: indexPoints()
+  readonly property var countryMarkers: projectMarkers(points, false)
+  readonly property var stationMarkers: zoom >= 1.8 ? projectMarkers(stations, true) : []
+  readonly property bool playingMarkerVisible: playingIso !== ""
+    && countryMarkers.some(marker => marker.point.iso === playingIso)
+
+  property var sun: null
+  property var hoverPosition: null
+  property real dwellProgress: 0
+  property double lastInteraction: 0
+  property bool spinExpired: false
+  property real coastX: 0
+  property real coastY: 0
+  property var flightStart: null
+  property var flightEnd: null
+  property real flightProgress: 0
+  property real phase: 0
+
+  onActiveChanged: {
+    if (active) noteInteraction();
+    else {
+      stopCamera();
+      clearHover();
+    }
+    updateSun();
+  }
+  onMotionAllowedChanged: if (!motionAllowed) {
+    stopCamera();
+    dwellAnimation.stop();
+  }
+  onAutoSpinChanged: if (autoSpin) noteInteraction()
+  onShowTerminatorChanged: updateSun()
+  onSurfActiveChanged: if (!surfActive) {
+    dwellAnimation.stop();
+    dwellProgress = 0;
+  }
+  onFlightProgressChanged: {
+    if (!flightEnd) return;
+    const next = GlobeMath.greatCircle(flightStart.lat, flightStart.lon,
+                                       flightEnd.lat, flightEnd.lon, flightProgress);
+    centerLat = next.lat;
+    centerLon = next.lon;
+  }
+
+  function indexPoints() {
+    const index = Object.create(null);
+    for (const point of points) {
+      if (point && typeof point.iso === "string" && point.iso !== "") index[point.iso] = point;
+    }
+    return index;
+  }
+
+  function projectMarkers(entries, isStation) {
+    const markers = [];
+    const halfWidth = width / 2;
+    const halfHeight = height / 2;
+    const limit = isStation ? 400 : entries.length;
+    for (const point of entries) {
+      if (!point || !Number.isFinite(point.lat) || Math.abs(point.lat) > 90
+          || !Number.isFinite(point.lon) || Math.abs(point.lon) > 180) continue;
+      const projected = GlobeMath.project(view, point.lat, point.lon);
+      const margin = isStation ? 4 : 24;
+      if (projected.z <= 0 || Math.abs(projected.x) > halfWidth + margin
+          || Math.abs(projected.y) > halfHeight + margin) continue;
+      projected.point = point;
+      const count = Number(point.count);
+      projected.radius = isStation ? 2.6 + 1.1 * projected.z
+        : Math.min(5.8, 2.2 + Math.log10(1 + (Number.isFinite(count) ? Math.max(0, count) : 0)) * 1.35);
+      markers.push(projected);
+      if (markers.length === limit) break;
+    }
+    return markers;
+  }
 
   function pointAt(px, py) {
-    var r = globeRadius();
-    var c = globeCenter();
-    var best = null;
-    var bestD = 18 * 18;
-    for (var i = 0; i < points.length; i++) {
-      var p = points[i];
-      var pr = Model.project(p.lat, p.lon, root.centerLon, root.centerLat, c.x, c.y, r);
-      if (!pr.vis) continue;
-      var dx = pr.x - px, dy = pr.y - py;
-      var d = dx * dx + dy * dy;
-      if (d < bestD) { bestD = d; best = p; }
+    const x = px - width / 2;
+    const y = py - height / 2;
+    if (x * x + y * y > view.radius * view.radius) return null;
+
+    let closest = null;
+    let bestDistance = Infinity;
+    for (const marker of countryMarkers) {
+      const distance = Math.hypot(marker.x - x, marker.y - y);
+      if (distance <= marker.radius + 4 && distance < bestDistance) {
+        bestDistance = distance;
+        closest = marker.point;
+      }
     }
-    return best;
+    if (closest) return closest;
+    return pointByIso[GlobeMath.hitCountry(view, countries, x, y)] || null;
   }
 
-  function globeRadius() {
-    return Math.max(40, Math.min(width, height) / 2 - 14);
+  function noteInteraction() {
+    lastInteraction = Date.now();
+    spinExpired = false;
   }
 
-  function globeCenter() {
-    return { x: width / 2, y: height / 2 };
+  function clearHover() {
+    dwellAnimation.stop();
+    dwellProgress = 0;
+    hoverPosition = null;
+    hoveredIso = "";
   }
 
-  function dotRadius(count, hovered) {
-    var r = 2 + Math.log10(1 + Number(count || 0)) * 1.6;
-    if (r > 6.5) r = 6.5;
-    return hovered ? r + 2 : r;
+  function moveHover(x, y) {
+    const hit = pointAt(x, y);
+    const iso = hit ? hit.iso : "";
+    hoverPosition = hit ? Qt.point(x - width / 2, y - height / 2) : null;
+    if (iso === hoveredIso) return;
+
+    dwellAnimation.stop();
+    dwellProgress = 0;
+    hoveredIso = iso;
+    if (!hit) return;
+    if (surfActive && motionAllowed) dwellAnimation.start();
+    pointHovered(hit);
   }
 
-  Canvas {
-    id: canvas
+  function rotate(dx, dy) {
+    centerLon = GlobeMath.wrapLon(centerLon - dx * 0.26 / zoom);
+    if (dy !== 0) centerLat = Math.max(-78, Math.min(78, centerLat + dy * 0.26 / zoom));
+  }
+
+  function stopCamera() {
+    coastX = 0;
+    coastY = 0;
+    flightAnimation.stop();
+    flightEnd = null;
+    zoomAnimation.stop();
+  }
+
+  function zoomTo(target) {
+    zoomAnimation.stop();
+    target = Math.max(0.85, Math.min(8, target));
+    if (target === zoom) return;
+    if (!motionAllowed) {
+      zoom = target;
+      return;
+    }
+    zoomAnimation.from = zoom;
+    zoomAnimation.to = target;
+    zoomAnimation.start();
+  }
+
+  function flyTo(lat, lon) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    stopCamera();
+    clearHover();
+    noteInteraction();
+    const target = { lat: Math.max(-90, Math.min(90, lat)), lon: GlobeMath.wrapLon(lon) };
+    if (zoom < 1.3) zoomTo(1.6);
+    if (!motionAllowed) {
+      centerLat = target.lat;
+      centerLon = target.lon;
+    } else if (target.lat !== centerLat || target.lon !== centerLon) {
+      flightStart = { lat: centerLat, lon: centerLon };
+      flightProgress = 0;
+      flightEnd = target;
+      flightAnimation.start();
+    }
+  }
+
+  function updateSun() {
+    if (!active || !showTerminator) {
+      sun = null;
+      return;
+    }
+    const now = new Date();
+    const day = (now.getTime() - Date.UTC(now.getUTCFullYear(), 0, 0)) / 86400000;
+    const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60 + now.getUTCSeconds() / 3600;
+    sun = GlobeMath.unitVector(23.44 * Math.sin(2 * Math.PI * (day - 81) / 365), 15 * (12 - utcHours));
+  }
+
+  Component.onCompleted: if (active) noteInteraction()
+
+  GlobeMap {
     anchors.fill: parent
-    renderTarget: Canvas.FramebufferObject
-    antialiasing: true
-
-    onPaint: {
-      var ctx = getContext("2d");
-      var w = width, h = height;
-      ctx.clearRect(0, 0, w, h);
-
-      var fg = root._fg, accent = root._accent;
-      var popBg = root._popBg, popBorder = root._popBorder;
-      var c = root.globeCenter();
-      var r = root.globeRadius();
-
-      // ---- Ocean sphere with a soft offset highlight ----
-      var ocean = ctx.createRadialGradient(c.x - r * 0.35, c.y - r * 0.4, r * 0.1, c.x, c.y, r);
-      ocean.addColorStop(0, Qt.lighter(popBg, 1.28).toString());
-      ocean.addColorStop(0.65, popBg.toString());
-      ocean.addColorStop(1, Qt.darker(popBg, 1.35).toString());
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = ocean;
-      ctx.fill();
-
-      // Rim light on the day side, theme-accent kissed.
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, r, Math.PI * 1.05, Math.PI * 1.65);
-      ctx.strokeStyle = Qt.rgba(accent.r, accent.g, accent.b, 0.55).toString();
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
-      ctx.strokeStyle = popBorder.toString();
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
-      ctx.clip();
-
-      // ---- Graticule ----
-      ctx.lineWidth = 1;
-      var i, k, p, pr, started;
-      // Meridians every 20 deg.
-      for (var m = -180; m < 180; m += 20) {
-        ctx.strokeStyle = Qt.rgba(fg.r, fg.g, fg.b, (m === 0 ? 0.22 : 0.12)).toString();
-        ctx.beginPath();
-        started = false;
-        for (k = -78; k <= 78; k += 4) {
-          pr = Model.project(k, m, root.centerLon, root.centerLat, c.x, c.y, r);
-          if (!pr.vis) { started = false; continue; }
-          if (!started) { ctx.moveTo(pr.x, pr.y); started = true; }
-          else ctx.lineTo(pr.x, pr.y);
-        }
-        ctx.stroke();
-      }
-      // Parallels every 20 deg.
-      for (var par = -60; par <= 80; par += 20) {
-        var isEq = par === 0;
-        ctx.strokeStyle = Qt.rgba(fg.r, fg.g, fg.b, isEq ? 0.26 : 0.12).toString();
-        ctx.beginPath();
-        started = false;
-        for (k = -180; k <= 180; k += 4) {
-          pr = Model.project(par, root.centerLon + k, root.centerLon, root.centerLat, c.x, c.y, r);
-          if (!pr.vis) { started = false; continue; }
-          if (!started) { ctx.moveTo(pr.x, pr.y); started = true; }
-          else ctx.lineTo(pr.x, pr.y);
-        }
-        ctx.stroke();
-      }
-
-      // ---- Country dots ----
-      for (i = 0; i < root.points.length; i++) {
-        p = root.points[i];
-        pr = Model.project(p.lat, p.lon, root.centerLon, root.centerLat, c.x, c.y, r);
-        if (!pr.vis) continue;
-        var hovered = p.iso === root.hoveredIso;
-        var selected = p.iso === root.selectedIso;
-        var playing = p.iso === root.playingIso;
-        var dr = root.dotRadius(p.count, hovered);
-
-        if (playing) {
-          // Sonar rings around the now-playing country.
-          for (var ring = 0; ring < 2; ring++) {
-            var phase = (root.pulse + ring * 0.5) % 1.0;
-            ctx.beginPath();
-            ctx.arc(pr.x, pr.y, dr + 3 + phase * 11, 0, Math.PI * 2);
-            ctx.strokeStyle = Qt.rgba(accent.r, accent.g, accent.b, (1 - phase) * 0.5).toString();
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-          }
-        }
-
-        var fade = 0.45 + 0.55 * Math.min(1, Math.max(0, pr.z));
-        if (playing) {
-          ctx.fillStyle = accent.toString();
-        } else if (hovered || selected) {
-          var mixT = hovered ? 0.35 : 0.6;
-          ctx.fillStyle = Qt.rgba(
-            accent.r * (1 - mixT) + fg.r * mixT,
-            accent.g * (1 - mixT) + fg.g * mixT,
-            accent.b * (1 - mixT) + fg.b * mixT, fade).toString();
-        } else {
-          ctx.fillStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.62 * fade + 0.18).toString();
-        }
-        ctx.beginPath();
-        ctx.arc(pr.x, pr.y, dr, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (selected) {
-          ctx.beginPath();
-          ctx.arc(pr.x, pr.y, dr + 3.5, 0, Math.PI * 2);
-          ctx.strokeStyle = Qt.rgba(fg.r, fg.g, fg.b, 0.8).toString();
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-
-      // ---- Hovered label chip, painted in theme colors ----
-      if (root.hoveredIso !== "") {
-        var hp = null;
-        for (i = 0; i < root.points.length; i++)
-          if (root.points[i].iso === root.hoveredIso) { hp = root.points[i]; break; }
-        if (hp) {
-          var label = (hp.display || hp.name) + "  ·  " + hp.count + " stations";
-          ctx.font = "600 13px monospace";
-          var tw = ctx.measureText(label).width;
-          var bx = Math.min(Math.max(c.x - tw / 2 - 12, 6), w - tw - 24);
-          // Chip sits inside the globe's lower limb so it is never clipped
-          // when the sphere fills its box.
-          var by = Math.min(c.y + r - 38, h - 34);
-          ctx.fillStyle = Qt.rgba(popBg.r, popBg.g, popBg.b, 0.94).toString();
-          ctx.strokeStyle = Qt.rgba(accent.r, accent.g, accent.b, 0.7).toString();
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(bx, by, tw + 24, 26, 8);
-          else ctx.rect(bx, by, tw + 24, 26);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = fg.toString();
-          ctx.textBaseline = "middle";
-          ctx.fillText(label, bx + 12, by + 14);
-        }
-      }
-    }
+    view: root.view
+    countries: root.countries
+    zoom: root.zoom
+    sun: root.sun
   }
 
-  // Gentle auto-spin + playing pulse. Pauses while the pointer is down
-  // or resting on the globe so hover-to-play never fights the motion.
+  GlobeOverlay {
+    anchors.fill: parent
+    radius: root.view.radius
+    zoom: root.zoom
+    countryMarkers: root.countryMarkers
+    stationMarkers: root.stationMarkers
+    hoveredIso: root.hoveredIso
+    selectedIso: root.selectedIso
+    playingIso: root.playingIso
+    phase: root.phase
+    animatePulse: root.motionAllowed
+    hoverPosition: root.hoverPosition
+    dwellProgress: root.dwellProgress
+  }
+
   Timer {
-    interval: 50
-    running: root.visible && root.spinning && !globeMouse.pressed && !globeMouse.containsMouse
+    interval: 60000
     repeat: true
+    running: root.active && root.showTerminator
+    onTriggered: root.updateSun()
+  }
+
+  NumberAnimation {
+    id: zoomAnimation
+    target: root
+    property: "zoom"
+    duration: Commons.Style.duration(180)
+    easing.type: Easing.Bezier
+    easing.bezierCurve: Commons.Style.easeOut
+  }
+
+  NumberAnimation {
+    id: flightAnimation
+    target: root
+    property: "flightProgress"
+    from: 0
+    to: 1
+    duration: Commons.Style.duration(280)
+    easing.type: Easing.Bezier
+    easing.bezierCurve: Commons.Style.easeOut
+    onFinished: root.flightEnd = null
+  }
+
+  NumberAnimation {
+    id: sonarAnimation
+    target: root
+    property: "phase"
+    from: 0
+    to: 1
+    duration: Commons.Style.duration(1600)
+    loops: Animation.Infinite
+    running: root.motionAllowed && root.playingMarkerVisible
+  }
+
+  NumberAnimation {
+    id: dwellAnimation
+    target: root
+    property: "dwellProgress"
+    from: 0
+    to: 1
+    duration: Commons.Style.duration(450)
+  }
+
+  FrameAnimation {
+    id: cameraFrames
+
+    readonly property bool coasting: root.coastX !== 0 || root.coastY !== 0
+    readonly property bool spinning: root.autoSpin && !root.spinExpired && root.playingIso === ""
+      && !pointer.containsMouse && !pointer.pressed && !coasting && !flightAnimation.running && !zoomAnimation.running
+
+    running: root.motionAllowed && (coasting || spinning)
     onTriggered: {
-      root.centerLon = (root.centerLon + 0.35) % 360;
-      if (root.centerLon > 180) root.centerLon -= 360;
+      const dt = Math.min(frameTime, 0.05);
+      if (coasting) {
+        root.rotate(root.coastX * dt, root.coastY * dt);
+        const decay = Math.pow(0.04, dt);
+        root.coastX *= decay;
+        root.coastY *= decay;
+        if (Math.hypot(root.coastX, root.coastY) < 8) {
+          root.coastX = 0;
+          root.coastY = 0;
+        }
+      } else if (Date.now() - root.lastInteraction >= 20000) {
+        root.spinExpired = true;
+      } else {
+        root.centerLon = GlobeMath.wrapLon(root.centerLon + 0.18 * dt / 0.033);
+      }
     }
-  }
-  Timer {
-    interval: 60
-    running: root.visible
-    repeat: true
-    onTriggered: root.pulse = (root.pulse + 0.025) % 1.0
   }
 
   MouseArea {
-    id: globeMouse
+    id: pointer
+
     anchors.fill: parent
+    enabled: root.active
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton
-    cursorShape: root.hoveredIso !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+    preventStealing: true
+    cursorShape: dragging ? Qt.ClosedHandCursor
+      : root.hoveredIso !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
 
-    property real lastX: 0
-    property real lastY: 0
     property bool dragging: false
+    property real startX: 0
+    property real startY: 0
+    property real lastX: -1
+    property real lastY: -1
+    property double lastSample: 0
+    property real velocityX: 0
+    property real velocityY: 0
 
-    onPressed: function (mouse) {
-      lastX = mouse.x; lastY = mouse.y; dragging = true;
-    }
-    onReleased: function (mouse) {
-      var wasDrag = Math.abs(mouse.x - lastX) + Math.abs(mouse.y - lastY) > 6;
-      dragging = false;
-      if (!wasDrag) {
-        var p = root.pointAt(mouse.x, mouse.y);
-        if (p) root.pointSelected(p);
+    onEntered: root.noteInteraction()
+    onExited: {
+      if (!pressed) {
+        lastX = -1;
+        lastY = -1;
       }
+      root.clearHover();
     }
-    onPositionChanged: function (mouse) {
-      if (dragging && (mouse.buttons & Qt.LeftButton)) {
-        root.centerLon -= (mouse.x - lastX) * 0.35;
-        if (root.centerLon > 180) root.centerLon -= 360;
-        if (root.centerLon < -180) root.centerLon += 360;
-        root.centerLat = Math.max(-66, Math.min(66, root.centerLat + (mouse.y - lastY) * 0.25));
-        lastX = mouse.x; lastY = mouse.y;
+    onPressed: function(mouse) {
+      root.stopCamera();
+      root.clearHover();
+      root.noteInteraction();
+      dragging = false;
+      startX = lastX = mouse.x;
+      startY = lastY = mouse.y;
+      lastSample = Date.now();
+      velocityX = velocityY = 0;
+    }
+    onReleased: function(mouse) {
+      root.noteInteraction();
+      if (dragging) {
+        const age = Date.now() - lastSample;
+        const speed = Math.hypot(velocityX, velocityY);
+        if (root.motionAllowed && age <= 80 && speed >= 120) {
+          const scale = Math.min(1, 2200 / speed);
+          root.coastX = velocityX * scale;
+          root.coastY = velocityY * scale;
+        }
+      } else {
+        const hit = root.pointAt(mouse.x, mouse.y);
+        if (hit) root.pointSelected(hit);
+      }
+      dragging = false;
+    }
+    onCanceled: {
+      dragging = false;
+      root.clearHover();
+    }
+    onPositionChanged: function(mouse) {
+      if (lastX === mouse.x && lastY === mouse.y) return;
+      root.noteInteraction();
+      if (pressed) {
+        if (!dragging && Math.hypot(mouse.x - startX, mouse.y - startY) < 6) return;
+        dragging = true;
+        const now = Date.now();
+        const elapsed = Math.max(1, now - lastSample);
+        const weight = 1 - Math.exp(-elapsed / 80);
+        const dx = mouse.x - lastX;
+        const dy = mouse.y - lastY;
+        velocityX += (dx * 1000 / elapsed - velocityX) * weight;
+        velocityY += (dy * 1000 / elapsed - velocityY) * weight;
+        root.rotate(dx, dy);
+        lastSample = now;
+      } else if (!zoomAnimation.running && !flightAnimation.running && !cameraFrames.coasting) {
+        root.moveHover(mouse.x, mouse.y);
+      }
+      lastX = mouse.x;
+      lastY = mouse.y;
+    }
+    onWheel: function(wheel) {
+      const steps = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y / 120 : wheel.angleDelta.y / 120;
+      if (steps === 0) {
+        wheel.accepted = false;
         return;
       }
-      var hit = root.pointAt(mouse.x, mouse.y);
-      var iso = hit ? hit.iso : "";
-      if (iso !== root.hoveredIso) {
-        root.hoveredIso = iso;
-        if (hit) root.pointHovered(hit);
-      }
+      const from = zoomAnimation.running ? zoomAnimation.to : root.zoom;
+      root.stopCamera();
+      root.clearHover();
+      root.noteInteraction();
+      root.zoomTo(from * Math.pow(1.25, steps));
+      wheel.accepted = true;
     }
-    onExited: root.hoveredIso = ""
   }
 }

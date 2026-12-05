@@ -1,0 +1,217 @@
+import QtQuick
+import qs.Commons as Commons
+import "GlobeMath.js" as GlobeMath
+
+Canvas {
+  id: map
+
+  required property var view
+  required property var countries
+  required property real zoom
+  property var sun: null
+
+  readonly property color background: Commons.Color.popups.background
+  readonly property color foreground: Commons.Color.popups.text
+  readonly property color border: Commons.Color.popups.border
+  readonly property color accent: Commons.Color.accent
+  readonly property color night: Commons.Color.background
+  readonly property color twilight: Commons.Color.warning
+  readonly property bool light: Commons.Util.luminance(background) > 0.5
+
+  property var oceanGradient: null
+  property real oceanRadius: 0
+
+  readonly property var graticule: makeGraticule()
+
+  antialiasing: true
+  onViewChanged: requestPaint()
+  onSunChanged: requestPaint()
+  onBackgroundChanged: {
+    oceanGradient = null;
+    requestPaint();
+  }
+  onForegroundChanged: requestPaint()
+  onBorderChanged: requestPaint()
+  onAccentChanged: requestPaint()
+  onNightChanged: requestPaint()
+  onTwilightChanged: requestPaint()
+  onAvailableChanged: {
+    oceanGradient = null;
+    if (available) requestPaint();
+  }
+
+  function makeGraticule() {
+    const lines = [];
+    for (let lon = -180; lon < 180; lon += 30) {
+      const vertices = [];
+      for (let lat = -90; lat <= 90; lat += 6)
+        vertices.push(GlobeMath.unitVector(lat, lon));
+      lines.push({ vertices: vertices, primary: lon === 0 });
+    }
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const vertices = [];
+      for (let lon = -180; lon <= 180; lon += 6)
+        vertices.push(GlobeMath.unitVector(lat, lon));
+      lines.push({ vertices: vertices, primary: lat === 0 });
+    }
+    return lines;
+  }
+
+  function drawGrid(ctx) {
+    const fade = 1 - 0.5 * Math.min(1, Math.max(0, (zoom - 2) / 0.5));
+    ctx.lineWidth = 0.8;
+    for (const line of graticule) {
+      ctx.beginPath();
+      let previous = null;
+      for (const vertex of line.vertices) {
+        const point = GlobeMath.projectVector(view, vertex.x, vertex.y, vertex.z);
+        if (previous && (previous.z > 0) !== (point.z > 0)) {
+          const edge = GlobeMath.limbPoint(previous, point, view.radius);
+          if (point.z > 0) ctx.moveTo(edge.x, edge.y);
+          else ctx.lineTo(edge.x, edge.y);
+        }
+        if (point.z > 0) {
+          if (previous) ctx.lineTo(point.x, point.y);
+          else ctx.moveTo(point.x, point.y);
+        }
+        previous = point;
+      }
+      ctx.strokeStyle = Commons.Util.alpha(foreground, (line.primary ? 0.15 : 0.08) * fade);
+      ctx.stroke();
+    }
+  }
+
+  function drawLand(ctx) {
+    const visibleRings = [];
+    ctx.fillStyle = Commons.Util.mix(background, foreground, light ? 0.14 : 0.11);
+    ctx.fillRule = Qt.OddEvenFill;
+    for (const country of countries) {
+      ctx.beginPath();
+      let visible = false;
+      for (const ring of country.rings) {
+        const projected = GlobeMath.projectRing(view, ring);
+        const contours = GlobeMath.clipRing(projected, view.radius, ring.ccw);
+        for (const contour of contours) {
+          visible = true;
+          const first = contour[0].points[0];
+          ctx.moveTo(first.x, first.y);
+          for (const chain of contour) {
+            for (const point of chain.points)
+              ctx.lineTo(point.x, point.y);
+            if (chain.arc) {
+              const arc = chain.arc;
+              ctx.arc(0, 0, view.radius, arc.start, arc.end, arc.ccw);
+            }
+          }
+          ctx.closePath();
+        }
+        if (contours.length) visibleRings.push(projected);
+      }
+      if (visible) ctx.fill();
+    }
+
+    // Stroke original edges in one path so shared borders don't build up
+    // opacity and the fill's synthetic limb arcs don't become coastlines.
+    ctx.beginPath();
+    for (const ring of visibleRings) {
+      let previous = ring[ring.length - 1];
+      if (previous.z > 0) ctx.moveTo(previous.x, previous.y);
+      for (const point of ring) {
+        if ((previous.z > 0) !== (point.z > 0)) {
+          const edge = GlobeMath.limbPoint(previous, point, view.radius);
+          if (point.z > 0) ctx.moveTo(edge.x, edge.y);
+          else ctx.lineTo(edge.x, edge.y);
+        }
+        if (point.z > 0) ctx.lineTo(point.x, point.y);
+        previous = point;
+      }
+    }
+    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = Commons.Util.alpha(foreground, 0.24);
+    ctx.stroke();
+  }
+
+  function drawNight(ctx) {
+    if (!sun) return;
+    const radius = view.radius;
+    const projected = GlobeMath.projectVector(view, sun.x, sun.y, sun.z);
+    const x = projected.x / radius;
+    const y = projected.y / radius;
+    const distance = Math.hypot(x, y);
+    ctx.fillStyle = Commons.Util.alpha(night, light ? 0.20 : 0.36);
+    ctx.beginPath();
+    if (distance < 1e-6) {
+      if (projected.z < 0) {
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      return;
+    }
+
+    // The visible half of the solar great circle projects to half of an
+    // ellipse. Its endpoints sit at right angles to the projected sun.
+    const ux = x / distance;
+    const uy = y / distance;
+    const edge = [];
+    for (let i = 0; i <= 18; ++i) {
+      const angle = Math.PI * i / 18;
+      const across = Math.cos(angle);
+      const along = -projected.z * Math.sin(angle);
+      edge.push(Qt.point(radius * (ux * along - uy * across),
+                         radius * (uy * along + ux * across)));
+    }
+    ctx.moveTo(edge[0].x, edge[0].y);
+    for (const point of edge) ctx.lineTo(point.x, point.y);
+    const theta = Math.atan2(y, x);
+    ctx.arc(0, 0, radius, theta + 1.5 * Math.PI, theta + 0.5 * Math.PI, true);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(edge[0].x, edge[0].y);
+    for (const point of edge) ctx.lineTo(point.x, point.y);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = Commons.Util.alpha(twilight, 0.18);
+    ctx.stroke();
+  }
+
+  onPaint: {
+    const ctx = getContext("2d");
+    ctx.clearRect(0, 0, width, height);
+    const radius = view.radius;
+    if (radius <= 0) return;
+
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    if (!oceanGradient || oceanRadius !== radius) {
+      const gradient = ctx.createRadialGradient(-0.30 * radius, -0.34 * radius, 0, 0, 0, radius);
+      gradient.addColorStop(0, Qt.lighter(background, light ? 1.06 : 1.32));
+      gradient.addColorStop(0.62, background);
+      gradient.addColorStop(1, Qt.darker(background, light ? 1.12 : 1.45));
+      oceanGradient = gradient;
+      oceanRadius = radius;
+    }
+    ctx.fillStyle = oceanGradient;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, 2 * Math.PI);
+    ctx.fill();
+
+    drawGrid(ctx);
+    drawLand(ctx);
+    drawNight(ctx);
+
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, 2 * Math.PI);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = Commons.Util.alpha(border, 0.45);
+    ctx.stroke();
+    if (radius > 2) {
+      ctx.beginPath();
+      ctx.arc(0, 0, radius - 1.5, 1.05 * Math.PI, 1.65 * Math.PI);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = Commons.Util.alpha(accent, 0.35);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
