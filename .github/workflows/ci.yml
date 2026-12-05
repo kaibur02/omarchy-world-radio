@@ -55,3 +55,22 @@ jobs:
 
       - name: Test the Quickshell bridge
         run: bash tests/mpris-bridge-qml.test.sh
+
+  qmllint:
+    name: qmllint report
+    runs-on: ubuntu-latest
+    container: archlinux:base
+    timeout-minutes: 10
+    steps:
+      - name: Install lint dependencies
+        run: pacman -Syu --noconfirm --needed git quickshell qt6-declarative
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Needs the Omarchy shell for qs.Commons and qs.Ui; reports and skips
+      # when it is not installed in the runner.
+      - name: Lint the QML (non-blocking report)
+        run: bash tests/qmllint.sh
