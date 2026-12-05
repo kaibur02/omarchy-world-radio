@@ -82,7 +82,11 @@ Panel {
   }
   property var hostWidget: null
   readonly property var barIdentity: hostWidget || root
-  readonly property bool opened: controller.open
+  // Bar geometry, as BarWidget exposes it. BarIconButton lays the icon out for
+  // a vertical bar itself; these keep the extras (activity dot) in step.
+  property string fixedEdge: "center"
+  readonly property bool vertical: bar ? bar.vertical : false
+  readonly property int barSize: bar ? bar.barSize : Style.bar.sizeHorizontal
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -406,6 +410,7 @@ Panel {
     bar: root.bar
     text: "󰇧"
     slotSize: Style.bar.statusSlot
+    foreground: root.barForeground
     active: player.playing || player.buffering || player.playbackFailed
     activeColor: player.playbackFailed ? Commons.Color.urgent
       : Util.alpha(Commons.Color.accent, pulse.running ? pulseOpacity : 1)
