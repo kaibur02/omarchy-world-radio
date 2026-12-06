@@ -3,6 +3,14 @@
 All notable changes to World Radio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.0.2] - 2026-12-06
+
+### Fixed
+- Limit local directory cache and library reads before data reaches the shell.
+- Keep unreadable or invalid favorites and history files intact. Radio playback
+  continues without writing over the rejected library, and Favorites and Recent
+  explain how to recover it.
+
 ## [2.0.1] - 2026-12-05
 
 ### Fixed
