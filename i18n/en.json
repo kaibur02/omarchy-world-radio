@@ -39,6 +39,7 @@
   "empty.search": "No stations match “%1”",
   "empty.searchHint": "Try another name, tag or language",
   "empty.countries": "No country matches",
+  "library.readOnly": "Saved library could not be read. The original file was kept; restore a backup or move it aside before restarting to create a new library.",
   "empty.favorites": "No favorites yet",
   "empty.favoritesHint": "Press F or tap the star on any station",
   "empty.favoritesSearch": "No favorites match",

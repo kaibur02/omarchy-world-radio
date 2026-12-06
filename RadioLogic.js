@@ -116,7 +116,7 @@ function readStationList(rows, limit) {
 function readLibrary(text) {
   const value = parseJson(text, LIBRARY_BYTES);
   if (!value || value.version !== 1 || !Array.isArray(value.favorites) || !Array.isArray(value.recents))
-    return { favorites: [], recents: [], lastStation: null };
+    return null;
   return {
     favorites: readStationList(value.favorites, MAX_FAVORITES),
     recents: readStationList(value.recents, MAX_RECENTS),

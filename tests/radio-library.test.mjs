@@ -64,11 +64,10 @@ test('saved station data is normalized and validated without replacing the first
     assert.equal(logic.readLibrary(file([], [], invalid)).lastStation, null);
 });
 
-test('corrupt, unsupported and oversized files yield an empty library', () => {
-    const empty = { favorites: [], recents: [], lastStation: null };
+test('corrupt, unsupported and oversized files are rejected, not treated as a new library', () => {
     for (const input of ['{"version":', '[]', '{"version":2,"favorites":[],"recents":[]}',
         '{"version":1,"favorites":{},"recents":[]}', file([], [], null) + ' '.repeat(logic.LIBRARY_BYTES)]) {
-        assert.deepEqual(logic.readLibrary(input), empty);
+        assert.equal(logic.readLibrary(input), null);
     }
     const rows = Array.from({ length: 250 }, (_, i) => station(i));
     const bounded = logic.readLibrary(file(rows, rows, null));

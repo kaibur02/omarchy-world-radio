@@ -44,6 +44,7 @@ KeyboardPanel {
   property var favorites: []
   property var favoriteIds: ({})
   property var recents: []
+  property bool libraryProtected: false
   property var searchResults: []
   property bool searching: false
   property string searchError: ""
@@ -317,7 +318,8 @@ KeyboardPanel {
   readonly property bool railLoading: tabIndex === 1 ? loadingCountries && countries.length === 0
     : tabIndex === 0 ? (searchActive ? searching : loadingStations) : false
   readonly property string railError: tabIndex === 1 ? countryError
-    : tabIndex === 0 ? (searchActive ? searchError : stationError) : ""
+    : tabIndex === 0 ? (searchActive ? searchError : stationError)
+    : libraryProtected ? strings.t("library.readOnly") : ""
   readonly property string emptyTitle: {
     if (tabIndex === 1) return strings.t("empty.countries");
     if (tabIndex === 2) return trimmedSearch ? strings.t("empty.favoritesSearch") : strings.t("empty.favorites");

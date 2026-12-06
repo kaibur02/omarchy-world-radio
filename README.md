@@ -140,6 +140,14 @@ Idle widgets make zero network requests. World Radio uses [radio-browser.info](h
 
 Stock Omarchy 4.5 or newer. Nothing extra to install (`python3` and `python-gobject` for MPRIS ship with Omarchy).
 
+## Recover a library that could not be read
+
+If Favorites or Recents reports a library read error, radio playback still works.
+World Radio will not overwrite the rejected file. To recover, keep a backup of
+`~/.local/state/omarchy/world-radio/library.json` and replace it with a known-good
+copy. To start fresh instead, move the original aside so you can inspect it
+later. Restart the shell after either explicit choice.
+
 ## Remove
 
 ```sh

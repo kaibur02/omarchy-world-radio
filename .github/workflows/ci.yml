@@ -56,6 +56,9 @@ jobs:
       - name: Test the Quickshell bridge
         run: bash tests/mpris-bridge-qml.test.sh
 
+      - name: Test protected local library and cache reads
+        run: bash tests/library-state-qml.test.sh
+
   qmllint:
     name: qmllint report
     runs-on: ubuntu-latest

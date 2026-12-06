@@ -596,6 +596,7 @@ Panel {
     favorites: root.favorites
     favoriteIds: root.favoriteIds
     recents: root.recents
+    libraryProtected: !!root.library && root.library.writeProtected
     searchResults: root.searchResults
     searching: root.searching
     searchError: root.searchError

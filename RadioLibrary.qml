@@ -20,16 +20,18 @@ QtObject {
   property var pendingActions: []
   property bool dirty: false
   property bool saving: false
+  property bool writeProtected: false
 
+  property BoundedStateRead loader: BoundedStateRead {
+    onFinished: function (code, text) { root.load(code, text); }
+  }
+
+  // Write-only: FileView must never preload or read this path.
   property FileView storage: FileView {
-    path: root.loadRequested && root.stateDir ? root.stateDir + "/library.json" : ""
+    path: root.ready && !root.writeProtected && root.stateDir ? root.stateDir + "/library.json" : ""
+    preload: false
     atomicWrites: true
     printErrors: false
-    onLoaded: {
-      const data = root.storage.data();
-      root.load(data.byteLength <= Logic.LIBRARY_BYTES ? root.storage.text() : "");
-    }
-    onLoadFailed: root.load("")
     onSaved: root.saveFinished()
     onSaveFailed: root.saveFinished()
   }
@@ -37,16 +39,20 @@ QtObject {
   function ensureLoaded() {
     if (loadRequested) return;
     loadRequested = true;
-    if (!stateDir) load("");
+    if (stateDir) loader.read(stateDir + "/library.json", Logic.LIBRARY_BYTES);
+    else load(3, "");
   }
 
-  function load(text) {
-    if (ready) return;
-    const state = Logic.readLibrary(text);
-    favorites = state.favorites;
-    recents = state.recents;
-    lastStation = state.lastStation;
-    // FileView must finish its read before an action can start a write.
+  function load(code, text) {
+    const state = code === 0 ? Logic.readLibrary(text) : null;
+    // Only a genuinely absent file is a writable new library. A corrupt,
+    // unreadable or rejected file is preserved until the owner recovers it.
+    writeProtected = !state && code !== 3;
+    if (state) {
+      favorites = state.favorites;
+      recents = state.recents;
+      lastStation = state.lastStation;
+    }
     Qt.callLater(finishLoading);
   }
 
@@ -67,6 +73,7 @@ QtObject {
     const clean = Logic.cleanStationRecord(station);
     if (!clean) return;
     whenLoaded(function () {
+      if (writeProtected) return;
       favorites = Logic.toggleFavorite(favorites, clean);
       scheduleSave();
     });
@@ -76,6 +83,7 @@ QtObject {
     const clean = Logic.cleanStationRecord(station);
     if (!clean) return;
     whenLoaded(function () {
+      if (writeProtected) return;
       recents = Logic.rememberStation(recents, clean, Logic.MAX_RECENTS);
       lastStation = clean;
       scheduleSave();
@@ -88,7 +96,7 @@ QtObject {
   }
 
   function save() {
-    if (!stateDir || saving || !dirty) return;
+    if (!ready || writeProtected || !stateDir || saving || !dirty) return;
     const text = JSON.stringify({ version: 1, favorites: favorites, recents: recents, lastStation: lastStation });
     if (Logic.utf8Size(text) > Logic.LIBRARY_BYTES) return;
     dirty = false;

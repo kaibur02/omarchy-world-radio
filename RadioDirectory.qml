@@ -111,26 +111,29 @@ QtObject {
     tryNext();
   }
 
+  property BoundedStateRead countryCacheReader: BoundedStateRead {
+    onFinished: function (code, text) { root.loadCountryCache(text); }
+  }
+
+  property BoundedStateRead mirrorCacheReader: BoundedStateRead {
+    onFinished: function (code, text) { root.loadMirrorCache(text); }
+  }
+
+  // These are disposable caches; the readers above are the only read path.
   property FileView countryCacheFile: FileView {
     id: countryFile
     path: root.cacheStarted ? root.stateDir + "/countries.json" : ""
+    preload: false
     atomicWrites: true
     printErrors: false
-    onLoaded: root.loadCountryCache(root.cacheText(countryFile))
-    onLoadFailed: root.loadCountryCache("")
   }
 
   property FileView mirrorCacheFile: FileView {
     id: mirrorFile
     path: root.cacheStarted ? root.stateDir + "/mirrors.json" : ""
+    preload: false
     atomicWrites: true
     printErrors: false
-    onLoaded: root.loadMirrorCache(root.cacheText(mirrorFile))
-    onLoadFailed: root.loadMirrorCache("")
-  }
-
-  function cacheText(file) {
-    return file.data().byteLength <= Logic.CACHE_BYTES ? file.text() : "";
   }
 
   function loadCountryCache(text) {
@@ -149,7 +152,6 @@ QtObject {
 
   function cacheFileLoaded() {
     if (--cacheReadsRemaining !== 0) return;
-    // Let FileView finish its load callback before refresh can write mirrors.
     Qt.callLater(finishCacheRead);
   }
 
@@ -174,7 +176,10 @@ QtObject {
     if (cacheRead || !stateDir) { refresh(force); return; }
     refreshAfterCache = true;
     forceAfterCache = forceAfterCache || force;
+    if (cacheStarted) return;
     cacheStarted = true;
+    countryCacheReader.read(stateDir + "/countries.json", Logic.CACHE_BYTES);
+    mirrorCacheReader.read(stateDir + "/mirrors.json", Logic.CACHE_BYTES);
   }
 
   function refresh(force) {
